@@ -32,9 +32,11 @@ already pass are listed at the end for reference.
       "Update signature OK" and write `.sig`, `latest.json`, `previous.json` and
       `SHA256SUMS-<version>.txt`. (Tried on 2026-11-24 without signing and without the real key:
       the refusals, an unsigned build from a tagged copy, and the signing step with a throwaway key.)
-- [ ] **First real update.** 0.1.3 has to be installed by hand. When 0.1.4 is out, use Check now
-      in 0.1.3 on a test machine: it should find 0.1.4, download it, check the signature and install
-      it with settings and libraries kept. Then try Return to the previous version.
+- [x] **First real update.** Done 2026-12-01 on the owner's PC, against the published release page.
+      Return to the previous version in 0.1.4 offered 0.1.3, asked for confirmation, installed it and
+      restarted on 0.1.3. Check now in 0.1.3 then found 0.1.4, waited for Install, installed it and
+      restarted on 0.1.4 with settings and the library kept. Not yet seen: whether 0.1.3 showed the
+      read-only notice for a library upgraded by 0.1.4, and a run on a separate clean machine.
 - [x] **Service names in the interface.** Decided 2026-11-13: real names appear in
       interoperability labels only (Connections, the import dialog, import history). Code
       comments, commits, docs and release notes stay generic, with no comparisons.
