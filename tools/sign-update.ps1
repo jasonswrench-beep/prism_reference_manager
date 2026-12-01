@@ -16,13 +16,17 @@ $Setup = (Resolve-Path $Setup).Path
 $KeyFile = (Resolve-Path $KeyFile).Path
 $sig = "$Setup.sig"
 if (Test-Path $sig) { Remove-Item $sig }
+# Use only the locally installed (locked) Tauri CLI. Plain npx could download one from the registry if
+# app\node_modules were missing, and hand it the key file path and the password.
+$tauri = Join-Path $root "app\node_modules\.bin\tauri.cmd"
+if (-not (Test-Path $tauri)) { throw "The local Tauri CLI is missing ($tauri). Run npm ci in app first. Nothing was signed." }
 if (-not $Password) { $Password = Read-Host "Password for the update-signing key (press Enter if it has none)" -AsSecureString }
 
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
 Push-Location (Join-Path $root "app")
 try {
   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-  npx tauri signer sign --private-key-path $KeyFile --app-version $Version $Setup | Out-Null
+  & $tauri signer sign --private-key-path $KeyFile --app-version $Version $Setup | Out-Null
   $code = $LASTEXITCODE
 } finally {
   [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
