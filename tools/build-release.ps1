@@ -97,12 +97,16 @@ Push-Location app
 $bundle = [ordered]@{}
 # Tauri runs the sign command for each file it signs (the program, NSIS plugins, the uninstaller, the setup).
 if ($Sign) { $bundle.windows = @{ signCommand = @{ cmd = "python"; args = @("-I", $signScript, "--description", "Prism Reference Manager", "%1") } } }
+# Use only the locally installed (locked) Tauri CLI. Plain npx could download one from the registry if
+# app\node_modules were missing, and run it with the signing settings of this build.
+$tauri = Join-Path $root "app\node_modules\.bin\tauri.cmd"
+if (-not (Test-Path $tauri)) { throw "The local Tauri CLI is missing ($tauri). Run npm ci in app first. Nothing was built." }
 if ($bundle.Count) {
   $cfg = Join-Path $env:TEMP "prm-build-config.json"
   [IO.File]::WriteAllText($cfg, (@{ bundle = $bundle } | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
-  npx tauri build --config $cfg
+  & $tauri build --config $cfg
 } else {
-  npx tauri build
+  & $tauri build
 }
 if ($LASTEXITCODE -ne 0) { throw "Installer build failed." }
 Pop-Location
