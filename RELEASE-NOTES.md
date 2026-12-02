@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.0.0 (2026-12-02)
+
+- **Version number.** This is the first release numbered for Suite 1.0, the version every app in
+  the suite now carries. The program is the same as 0.1.4: no feature was added and no fault was
+  fixed in it.
+
 ## 0.1.4 (2026-11-27)
 
 - **Local connections.** Settings › Local connections shows the address the program is listening

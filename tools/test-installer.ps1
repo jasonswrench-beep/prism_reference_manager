@@ -1,6 +1,6 @@
 # Install the per-user build silently into a temporary folder, check it, uninstall it, and check
 # that only the program's own folder and settings were removed.
-# Usage: powershell -ExecutionPolicy Bypass -File tools\test-installer.ps1 dist\Prism-Reference-Manager-0.1.4-setup.exe
+# Usage: powershell -ExecutionPolicy Bypass -File tools\test-installer.ps1 dist\Prism-Reference-Manager-1.0.0-setup.exe
 
 #
 # It refuses to run where Prism Reference Manager is really installed or has settings, web-view data or a prism-rm link. The test copy has the same name, so installing it
