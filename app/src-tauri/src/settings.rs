@@ -278,6 +278,9 @@ pub fn config_dir(default: PathBuf) -> PathBuf {
 }
 
 pub fn default_library_dir() -> PathBuf {
+    if let Some(d) = crate::demo::get() {
+        return crate::demo::libraries(d).join("My Library");
+    }
     if portable() {
         return exe_dir().join("data").join("Library");
     }

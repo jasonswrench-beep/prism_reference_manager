@@ -4,6 +4,7 @@
 //! operations. The optional local API (loopback only, token scopes) uses the same dispatcher.
 
 mod updates;
+mod demo;
 mod pdfimport;
 mod api;
 mod capture;
@@ -104,11 +105,48 @@ fn device_id(dir: &std::path::Path) -> String {
     id
 }
 
+/// Demo mode only: open a stage. Closes the open library, puts the stage in the workspace, and starts the stage's settings;
+/// the page then opens the stage's library (ui/js/demo.js).
+#[tauri::command]
+async fn demo_load(state: tauri::State<'_, Shared>, name: String) -> Result<serde_json::Value, CallError> {
+    let d = demo::get().ok_or(CallError { message: "Not in demo mode.".into(), detail: String::new() })?;
+    let shared = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lib) = st.lib.take() {
+            lib.close();
+        }
+        let loaded = demo::load(d, &name).map_err(|e| CallError { message: e, detail: String::new() })?;
+        let s: settings::Settings = serde_json::from_value(loaded.settings.clone()).unwrap_or_default();
+        let _ = settings::save(&st.config_dir, &s);
+        st.settings = s;
+        st.jobs.clear();
+        st.api_log.clear();
+        Ok(serde_json::json!({"library": loaded.library, "view": loaded.view, "params": loaded.params}))
+    })
+    .await
+    .map_err(|e| CallError { message: "The demo stage could not be opened.".into(), detail: e.to_string() })?
+}
+
+/// Demo mode only: what the program last copied (its own clipboard).
+#[tauri::command]
+fn demo_copied() -> String {
+    if demo::active() { demo::copied() } else { String::new() }
+}
+
 pub fn run() {
-    tauri::Builder::default()
-        // One window: a second start (for example from a prism-rm:// link) hands its link to the
-        // running program and brings it to the front.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+    let demo_settings = demo::get().cloned();
+    if let Some(d) = &demo_settings {
+        if let Err(e) = demo::prepare(d) {
+            eprintln!("Demo mode could not make its workspace: {e}");
+        }
+    }
+    let mut builder = tauri::Builder::default();
+    // One window: a second start (for example from a prism-rm:// link) hands its link to the
+    // running program and brings it to the front. Never in demo mode, so a take never reaches a
+    // window the person has open.
+    if demo_settings.is_none() {
+      builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -116,7 +154,9 @@ pub fn run() {
             if let Some(l) = link_arg(&argv) {
                 let _ = app.emit("open-link", l);
             }
-        }))
+        }));
+    }
+    builder
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -128,13 +168,15 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![call, read_attachment, read_picked])
-        .setup(|app| {
+        .invoke_handler(tauri::generate_handler![call, read_attachment, read_picked, demo_load, demo_copied])
+        .setup(move |app| {
+            let demo_on = demo_settings.is_some();
             let default_cfg = app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let config_dir = settings::config_dir(default_cfg);
+            let config_dir = match &demo_settings { Some(d) => demo::settings_dir(d), None => settings::config_dir(default_cfg) };
             std::fs::create_dir_all(&config_dir).ok();
             let mut s = settings::load(&config_dir);
-            let policy = settings::load_policy();
+            // Demo mode reads no administrator's policy: every take looks the same on any computer.
+            let policy = if demo_on { settings::Policy::default() } else { settings::load_policy() };
             settings::apply_policy(&mut s, &policy);
             let device = device_id(&config_dir);
             let state: Shared = Arc::new(Mutex::new(AppState {
@@ -153,6 +195,8 @@ pub fn run() {
             }));
             app.manage(state.clone());
 
+            // Nothing runs on its own in demo mode: a take shows only what its script does (Check now still scans).
+            if !demo_on {
             // Watched folders: new PDFs are staged for review about once a minute.
             let wh = app.handle().clone();
             let ws = state.clone();
@@ -197,6 +241,7 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(3600));
                 }
             });
+            }
 
             // Background: library heartbeat, mirror catch-up, trash retention, scheduled backup.
             let st2 = state.clone();
@@ -219,7 +264,7 @@ pub fn run() {
                             }
                             last_bib_seq = seq;
                         }
-                        let due = s.auto_backup
+                        let due = !demo_on && s.auto_backup
                             && (s.last_backup.is_empty()
                                 || chrono::DateTime::parse_from_rfc3339(&s.last_backup).map(|t| chrono::Utc::now().signed_duration_since(t).num_hours() >= s.backup_interval_hours as i64).unwrap_or(true));
                         if due {
@@ -243,10 +288,12 @@ pub fn run() {
               }
             });
 
-            // Optional local API.
-            api::start(app.handle().clone(), state.clone());
-            // Optional system-wide quick-copy shortcut.
-            quickcopy::start(app.handle(), &state);
+            if !demo_on {
+                // Optional local API.
+                api::start(app.handle().clone(), state.clone());
+                // Optional system-wide quick-copy shortcut.
+                quickcopy::start(app.handle(), &state);
+            }
 
             let icon = app.default_window_icon().cloned();
             #[allow(unused_mut)]
@@ -255,6 +302,9 @@ pub fn run() {
                 .inner_size(1440.0, 920.0)
                 .min_inner_size(760.0, 560.0)
                 .disable_drag_drop_handler();
+            if let Some(d) = &demo_settings {
+                builder = builder.initialization_script(&demo::init_script(d)).data_directory(demo::window_data());
+            }
             // Debug builds only: an automated test run opens on a second screen when there is one,
             // and never takes focus, so it does not interrupt work on the main screen.
             #[cfg(debug_assertions)]
@@ -269,6 +319,9 @@ pub fn run() {
             let win = builder.build()?;
             if let Some(i) = icon {
                 let _ = win.set_icon(i);
+            }
+            if let Some(d) = &demo_settings {
+                let _ = demo::arrange(&win, d);
             }
             // Debug builds only: run an end-to-end test script inside the window.
             #[cfg(debug_assertions)]

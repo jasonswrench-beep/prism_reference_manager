@@ -7,7 +7,12 @@ import * as dialogs from "../dialogs.js";
 
 const KIND_LABEL = { quotation: "Direct quotation", paraphrase: "Paraphrase", summary: "Summary", comment: "My interpretation", question: "Research question", task: "Task", evidence: "Evidence statement", thought: "Thought", note: "Note" };
 const KIND_ICON = { quotation: "quote", question: "question", task: "check", evidence: "checkCircle", summary: "list" };
-const N = { section: "", filterKind: "", sort: "newest", selected: "", search: "", libraryWide: false };
+// Demo mode (demo.js) puts the page back as it first opens when a demo stage is loaded.
+const freshN = () => ({ section: "", filterKind: "", sort: "newest", selected: "", search: "", libraryWide: false });
+const N = freshN();
+export function demoReset() {
+  Object.assign(N, freshN());
+}
 
 // Built-in note templates; the person's own are kept in settings (layouts.note_templates).
 const TEMPLATES = [

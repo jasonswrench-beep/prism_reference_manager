@@ -7,7 +7,12 @@ import { assuranceBadge, localeName, styleCatalog } from "../styles.js";
 import * as dialogs from "../dialogs.js";
 import { pickSource } from "./notes.js";
 
-const C = { tab: "workspace", items: [], subtab: "copied", checkTab: "readiness", bibSet: "confirmed", font: "", expanded: null, selectedIssue: 0 };
+// Demo mode (demo.js) puts the page back as it first opens when a demo stage is loaded.
+const freshC = () => ({ tab: "workspace", items: [], subtab: "copied", checkTab: "readiness", bibSet: "confirmed", font: "", expanded: null, selectedIssue: 0 });
+const C = freshC();
+export function demoReset() {
+  Object.assign(C, freshC());
+}
 
 async function labelsFor(ids) {
   if (!ids.length) return {};

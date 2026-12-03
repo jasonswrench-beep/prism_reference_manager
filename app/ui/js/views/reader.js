@@ -31,7 +31,8 @@ async function editScheme() {
   return true;
 }
 
-const R = {
+// Demo mode (demo.js) puts the page back as it first opens when a demo stage is loaded.
+const freshR = () => ({
   docs: [], // {ref, att, title}
   active: 0,
   pdf: null,
@@ -50,7 +51,11 @@ const R = {
   pageText: [],
   searchHits: [],
   distraction: false,
-};
+});
+const R = freshR();
+export function demoReset() {
+  Object.assign(R, freshR());
+}
 
 function relRects(clientRects, pageEl, viewport) {
   // Convert client rectangles to page-relative rectangles of the unrotated page.

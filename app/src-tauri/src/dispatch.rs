@@ -72,6 +72,12 @@ fn filters(kind: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 fn pick_file(app: &tauri::AppHandle, kind: &str, title: &str) -> Option<PathBuf> {
+    // Demo mode: no Windows box; the workspace's next offered file (demo.rs).
+    if let Some(demo) = crate::demo::get() {
+        let p = crate::demo::pick_file(demo, kind, title)?;
+        remember(&p);
+        return Some(p);
+    }
     let mut d = app.dialog().file().set_title(title);
     for (n, e) in filters(kind) {
         d = d.add_filter(n, &e);
@@ -82,6 +88,13 @@ fn pick_file(app: &tauri::AppHandle, kind: &str, title: &str) -> Option<PathBuf>
 }
 
 fn pick_files(app: &tauri::AppHandle, kind: &str, title: &str) -> Vec<PathBuf> {
+    if let Some(demo) = crate::demo::get() {
+        let v = crate::demo::pick_files(demo, kind, title);
+        for p in &v {
+            remember(p);
+        }
+        return v;
+    }
     let mut d = app.dialog().file().set_title(title);
     for (n, e) in filters(kind) {
         d = d.add_filter(n, &e);
@@ -94,12 +107,20 @@ fn pick_files(app: &tauri::AppHandle, kind: &str, title: &str) -> Vec<PathBuf> {
 }
 
 fn pick_folder(app: &tauri::AppHandle, title: &str) -> Option<PathBuf> {
+    if let Some(demo) = crate::demo::get() {
+        let p = crate::demo::pick_folder(demo, title)?;
+        remember(&p);
+        return Some(p);
+    }
     let p = app.dialog().file().set_title(title).blocking_pick_folder()?.into_path().ok()?;
     remember(&p);
     Some(p)
 }
 
 fn save_file(app: &tauri::AppHandle, kind: &str, name: &str, title: &str) -> Option<PathBuf> {
+    if let Some(demo) = crate::demo::get() {
+        return crate::demo::save_file(demo, name);
+    }
     let mut d = app.dialog().file().set_title(title).set_file_name(name);
     for (n, e) in filters(kind) {
         d = d.add_filter(n, &e);
@@ -130,7 +151,7 @@ fn read_text(p: &Path) -> Result<String, CallError> {
 pub fn scheduled_backup(lib: &Library, s: &settings::Settings) -> Result<String, String> {
     let dir = if s.backup_dir.is_empty() { lib.root.join("backups") } else { PathBuf::from(&s.backup_dir) };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let name = format!("auto-backup-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let name = format!("auto-backup-{}.zip", prm_core::util::utc_now().with_timezone(&chrono::Local).format("%Y%m%d-%H%M%S"));
     let p = dir.join(&name);
     prm_core::backup::backup(lib, &p, s.backup_include_files).map_err(|e| e.to_string())?;
     let v = prm_core::backup::verify(&p).map_err(|e| e.to_string())?;
@@ -522,7 +543,7 @@ pub fn dispatch(app: &tauri::AppHandle, shared: &Shared, method: &str, a: Value,
         }
         "export.package" => pre_path = needs_save("zip", "prism-library-export.zip", "Export complete library package"),
         "export.attachments" => pre_path = needs_save("zip", "attachments.zip", "Export attachments"),
-        "backup.now" => pre_path = needs_save("zip", &format!("prism-backup-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M")), "Save backup"),
+        "backup.now" => pre_path = needs_save("zip", &format!("prism-backup-{}.zip", prm_core::util::utc_now().with_timezone(&chrono::Local).format("%Y%m%d-%H%M")), "Save backup"),
         "backup.verify" => pre_path = pick_file(app, "zip", "Choose a backup to verify"),
         "backup.restore" | "package.import" => {
             pre_path = pick_file(app, "zip", if method == "backup.restore" { "Choose a backup to restore" } else { "Choose an export package" });
@@ -565,6 +586,10 @@ pub fn dispatch(app: &tauri::AppHandle, shared: &Shared, method: &str, a: Value,
 }
 
 fn open_with_shell(target: &str) {
+    // Demo mode opens nothing outside the window: no browser, no Explorer.
+    if crate::demo::active() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1195,7 +1220,7 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             let att = l.store.must::<Attachment>(&s(a, "id")).map_err(err)?;
             let p = l.attachment_path(&att);
             #[cfg(windows)]
-            {
+            if !crate::demo::active() {
                 let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn();
             }
             ok(true)

@@ -105,6 +105,9 @@ a { color: var(--primary); }
 
 /* ---- shell layout ------------------------------------------------------------------------ */
 #app { display: grid; height: 100vh; grid-template-rows: auto auto 1fr auto; }
+/* The rows stay put when the context bar is hidden (Projects, Settings, Help): the body keeps the 1fr row. */
+#app > .shell-body { grid-row: 3; }
+#app > .statusbar { grid-row: 4; }
 .menubar { display: flex; gap: 2px; padding: 2px 8px; background: var(--surface); border-bottom: 1px solid var(--divider); }
 .menubar > .menu-root { position: relative; }
 .menubar button.menu-title { background: none; border: 0; padding: 6px 10px; border-radius: 4px; cursor: default; }

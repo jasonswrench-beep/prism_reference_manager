@@ -6,7 +6,12 @@ import { S, registerView, go, refresh, manuscript } from "../app.js";
 import * as dialogs from "../dialogs.js";
 import { sourceEditor, fieldLabel, needsCheck, sourceLabel, confidenceBadge } from "../editor.js";
 
-const st = { scope: "project", view: "all", collection: "", label: "", search: "", sort: "authors", desc: false, selected: new Set(), focus: null, inspectorTab: "details", bottomTab: "abstract", layout: null, offset: 0, filters: [], showFilters: false };
+// Demo mode (demo.js) puts the page back as it first opens when a demo stage is loaded.
+const freshst = () => ({ scope: "project", view: "all", collection: "", label: "", search: "", sort: "authors", desc: false, selected: new Set(), focus: null, inspectorTab: "details", bottomTab: "abstract", layout: null, offset: 0, filters: [], showFilters: false });
+const st = freshst();
+export function demoReset() {
+  Object.assign(st, freshst());
+}
 
 // Columns the table can show. `sort` names the list sort key; `w` is the default width in pixels
 // (the title column takes the remaining space).
@@ -187,8 +192,8 @@ registerView("library", {
     // ---- tree --------------------------------------------------------------------------------
     const treeItem = (label, ic, key, count, children) => {
       const sel = (key.type === "view" && st.collection === "" && st.label === "" && st.view === key.value && st.scope === key.scope) || (key.type === "collection" && st.collection === key.value) || (key.type === "label" && st.label === key.value);
-      const li = h("li", { role: "treeitem", "aria-selected": String(sel), tabindex: sel ? "0" : "-1" },
-        h("div.ti", { on: { click: () => pick(key) } }, icon(ic, 18), h("span.ellipsis", label), count !== undefined ? h("span.count", count) : null,
+      const li = h("li", { role: "treeitem", "aria-selected": String(sel), tabindex: sel ? "0" : "-1", on: { click: (e) => { e.stopPropagation(); pick(key); } } },
+        h("div.ti", icon(ic, 18), h("span.ellipsis", label), count !== undefined ? h("span.count", count) : null,
           key.type === "collection" ? iconBtn("dots", "Collection actions", (e) => { e.stopPropagation(); collectionMenu(key.c); }) : null));
       li.addEventListener("keydown", (e) => {
         const items = [...tree.querySelectorAll('[role="treeitem"]')];

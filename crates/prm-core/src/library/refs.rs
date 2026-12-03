@@ -194,7 +194,7 @@ impl Library {
             let p = bind(&q.rtype, &mut args);
             wh.push(format!("x.rtype={p}"));
         }
-        let since = (chrono::Utc::now() - chrono::Duration::days(14)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let since = (crate::util::utc_now() - chrono::Duration::days(14)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         match q.view.as_str() {
             "recent_added" => {
                 let p = bind(&since, &mut args);
@@ -635,7 +635,7 @@ impl Library {
         let refs: Vec<Reference> = crate::store::list_in(&self.store.conn, "WHERE trashed IS NOT NULL", &[])?;
         let old: Vec<String> = refs
             .into_iter()
-            .filter(|r| r.trashed_at.as_ref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| chrono::Utc::now().signed_duration_since(t).num_days() >= days).unwrap_or(false))
+            .filter(|r| r.trashed_at.as_ref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| crate::util::utc_now().signed_duration_since(t).num_days() >= days).unwrap_or(false))
             .map(|r| r.id)
             .collect();
         if old.is_empty() {

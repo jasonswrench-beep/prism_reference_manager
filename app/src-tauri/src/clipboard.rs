@@ -3,6 +3,11 @@
 
 #[cfg(windows)]
 pub fn write(text: &str, html_fragment: Option<&str>, rtf: Option<&str>) -> Result<(), String> {
+    // Demo mode keeps its own clipboard: a take never replaces the person's (demo.rs).
+    if crate::demo::active() {
+        crate::demo::copy(text);
+        return Ok(());
+    }
     use clipboard_win::{options::NoClear, raw, Clipboard};
     let _clip = Clipboard::new_attempts(20).map_err(|e| format!("The clipboard is in use by another program ({e}). Try again."))?;
     raw::empty().map_err(|e| format!("The clipboard could not be cleared ({e})."))?;

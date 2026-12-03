@@ -8,8 +8,21 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// The variable that stops the clock: an RFC 3339 time. Set only by the desktop program's demo mode (for tutorial videos), so
+/// every take shows the same times; unset, the clock is the computer's.
+pub const FIXED_CLOCK_VAR: &str = "PRM_FIXED_CLOCK";
+
+/// The time now: the computer's, or the fixed time of FIXED_CLOCK_VAR.
+pub fn utc_now() -> chrono::DateTime<chrono::Utc> {
+    std::env::var(FIXED_CLOCK_VAR)
+        .ok()
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(&v).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .unwrap_or_else(chrono::Utc::now)
+}
+
 pub fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    utc_now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
