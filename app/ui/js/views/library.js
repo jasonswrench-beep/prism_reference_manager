@@ -187,8 +187,8 @@ registerView("library", {
     // ---- tree --------------------------------------------------------------------------------
     const treeItem = (label, ic, key, count, children) => {
       const sel = (key.type === "view" && st.collection === "" && st.label === "" && st.view === key.value && st.scope === key.scope) || (key.type === "collection" && st.collection === key.value) || (key.type === "label" && st.label === key.value);
-      const li = h("li", { role: "treeitem", "aria-selected": String(sel), tabindex: sel ? "0" : "-1" },
-        h("div.ti", { on: { click: () => pick(key) } }, icon(ic, 18), h("span.ellipsis", label), count !== undefined ? h("span.count", count) : null,
+      const li = h("li", { role: "treeitem", "aria-selected": String(sel), tabindex: sel ? "0" : "-1", on: { click: (e) => { e.stopPropagation(); pick(key); } } },
+        h("div.ti", icon(ic, 18), h("span.ellipsis", label), count !== undefined ? h("span.count", count) : null,
           key.type === "collection" ? iconBtn("dots", "Collection actions", (e) => { e.stopPropagation(); collectionMenu(key.c); }) : null));
       li.addEventListener("keydown", (e) => {
         const items = [...tree.querySelectorAll('[role="treeitem"]')];
