@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.0.1 (2026-12-05)
+
+- **Library tree.** A click anywhere on an item in the library tree chooses it, not only a click
+  on its text.
+- **Projects, Settings and Help.** No blank band appears above the status bar on these pages.
+- **Mac.** A Mac version for Apple silicon is built for the first time, signed and notarized by
+  Apple. On the Mac, opening an attachment in another program and showing it in Finder are not
+  available yet.
+
 ## 1.0.0 (2026-12-02)
 
 - **Version number.** This is the first release numbered for Suite 1.0, the version every app in
