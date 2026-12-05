@@ -232,7 +232,9 @@ impl Library {
             self.files_dir().join(&a.path)
         } else if let Some(rel) = a.path.strip_prefix(BASE_PREFIX) {
             match self.linked_base() {
-                Some(b) => b.join(rel.replace('/', "\\")),
+                // Stored with `/`; joined part by part so the path uses this system's separator
+                // (on Windows the same path as before; elsewhere `\` is part of a name).
+                Some(b) => rel.split('/').filter(|s| !s.is_empty()).fold(b, |p, s| p.join(s)),
                 None => PathBuf::from(rel),
             }
         } else {
