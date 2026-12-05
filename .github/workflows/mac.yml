@@ -87,6 +87,13 @@ jobs:
       # The signing identity ("Developer ID Application: Name (TEAMID)") and the
       # team ID are read from the certificate in a throwaway keychain, which is
       # deleted at once. The Tauri build then imports the certificate itself.
+      #
+      # A .p12 exported by OpenSSL 3 uses encryption the Mac keychain cannot
+      # read ("MAC verification failed"). If OpenSSL opens it with the
+      # password, it is re-packed with the older algorithms for this run only;
+      # if OpenSSL cannot open it either, the password secret is wrong.
+      # The certificate the build uses is kept in $RUNNER_TEMP/sign.p12 and
+      # deleted by the last step; it never goes into the job's environment file.
       - name: Read the signing identity from the certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -96,13 +103,28 @@ jobs:
             echo "::error::The APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD secrets are needed to sign."
             exit 1
           fi
-          p12="$RUNNER_TEMP/cert.p12"
+          umask 077
+          p12="$RUNNER_TEMP/sign.p12"
+          pem="$RUNNER_TEMP/cert.pem"
           kc="$RUNNER_TEMP/identity-probe.keychain-db"
           kcpw="$(uuidgen)"
-          trap 'security delete-keychain "$kc" 2>/dev/null || true; rm -f "$p12"' EXIT
-          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$p12"
+          trap 'security delete-keychain "$kc" 2>/dev/null || true; rm -f "$pem"' EXIT
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \r\n' | base64 --decode > "$p12"
+          echo "The certificate secret decodes to $(wc -c < "$p12" | tr -d ' ') bytes."
+          ossl=/opt/homebrew/opt/openssl@3/bin/openssl
+          [ -x "$ossl" ] || ossl="$(command -v openssl)"
           security create-keychain -p "$kcpw" "$kc"
-          security import "$p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+          if ! security import "$p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null; then
+            if ! "$ossl" pkcs12 -in "$p12" -passin env:APPLE_CERTIFICATE_PASSWORD -noout 2>/dev/null; then
+              echo "::error::Neither the Mac keychain nor OpenSSL can open the certificate with APPLE_CERTIFICATE_PASSWORD. The password secret is wrong, or APPLE_CERTIFICATE is not the base64 of the .p12."
+              exit 1
+            fi
+            echo "The .p12 uses encryption the Mac keychain cannot read; re-packing it with the older algorithms for this run."
+            "$ossl" pkcs12 -in "$p12" -passin env:APPLE_CERTIFICATE_PASSWORD -nodes -out "$pem" 2>/dev/null
+            "$ossl" pkcs12 -export -legacy -in "$pem" -passout env:APPLE_CERTIFICATE_PASSWORD -out "$p12"
+            rm -f "$pem"
+            security import "$p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+          fi
           identity="$(security find-identity -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)"
           if [ -z "$identity" ]; then
             echo "::error::The certificate is not a Developer ID Application certificate with its private key; it cannot sign for notarization."
@@ -124,11 +146,14 @@ jobs:
       - name: Build, sign and notarize
         working-directory: app
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-        run: ./node_modules/.bin/tauri build --target aarch64-apple-darwin --bundles app,dmg
+        run: |
+          APPLE_CERTIFICATE="$(base64 -i "$RUNNER_TEMP/sign.p12" | tr -d '\n')"
+          echo "::add-mask::$APPLE_CERTIFICATE"
+          export APPLE_CERTIFICATE
+          ./node_modules/.bin/tauri build --target aarch64-apple-darwin --bundles app,dmg
 
       - name: Check the signature and the notarization
         run: |
@@ -163,6 +188,10 @@ jobs:
           name: ${{ steps.dmg.outputs.name }}
           path: out/
           if-no-files-found: error
+
+      - name: Remove the certificate copy
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sign.p12" "$RUNNER_TEMP/cert.pem"
 
   release:
     needs: build
