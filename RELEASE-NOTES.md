@@ -1,6 +1,19 @@
 # Release notes
 
-## Not yet released
+## 1.1.0 (2026-12-15)
+
+Fixes for problems found while writing two books with the program, and some additions. Libraries
+made with earlier versions open unchanged.
+
+Worth checking in your own library:
+
+- **Years that came from a DOI.** Versions up to 1.0.1 could store the year a paper went online
+  instead of the year of its issue. Clean up now has a check, "Year earlier than the issue", that
+  lists them.
+- **Diagnostic files you shared.** Their redaction hid only the Windows user name, so a library kept
+  outside the user folder showed its full path.
+
+What changed:
 
 - **Paste a bibliography.** Names with initials, "Jr.", "&" and "et al." are read as people. A
   list with a name the program had to guess is marked for review.
@@ -24,6 +37,7 @@
   complete package can be opened from Settings. The text mirror can be rebuilt
   with a button, and an unfinished import no longer makes it look different.
 - **Diagnostics.** The whole folder path is hidden unless you ask for full paths.
+- **Installer.** An update makes the Start menu and desktop shortcuts when both are missing.
 
 ## 1.0.1 (2026-12-05)
 
