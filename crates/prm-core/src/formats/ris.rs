@@ -4,6 +4,12 @@ use super::{pages, person, ParseOutput, Parsed};
 use crate::model::{PartialDate, Reference};
 
 fn ris_type(ty: &str) -> &'static str {
+    // Codes that several types are written with: read them as the general one.
+    match ty {
+        "GEN" => return "document",
+        "GOVDOC" => return "government-document",
+        _ => {}
+    }
     for t in crate::types::TYPES {
         if t.ris == ty {
             return t.id;
@@ -95,9 +101,13 @@ pub fn parse(text: &str) -> ParseOutput {
                 let cleaned: Vec<&str> = val.split('/').filter(|s| !s.trim().is_empty()).collect();
                 let d = PartialDate::parse(&cleaned.join("-")).or_else(|| PartialDate::parse(&val));
                 if let Some(d) = d {
-                    let better = r.issued.as_ref().map(|old| old.month.is_none() && d.month.is_some()).unwrap_or(true);
-                    if better {
-                        r.issued = Some(d);
+                    // PY is the publication year. DA adds the month and day, but only for that
+                    // year: some exporters put the online-first date there.
+                    match &r.issued {
+                        None => r.issued = Some(d),
+                        Some(old) if old.year == d.year && old.month.is_none() && d.month.is_some() => r.issued = Some(d),
+                        Some(old) if tag == "PY" && old.year != d.year => r.issued = Some(d),
+                        _ => {}
                     }
                 }
             }
@@ -141,6 +151,12 @@ pub fn parse(text: &str) -> ParseOutput {
                     r.fields.insert("page".into(), p);
                 }
                 let (mut rec, raw_s, _, _) = cur.take().unwrap();
+                // The type of work of a program ("R package") is what APA puts in brackets.
+                if matches!(rec.rtype.as_str(), "software" | "dataset") && !rec.has("medium") {
+                    if let Some(g) = rec.fields.remove("genre") {
+                        rec.fields.insert("medium".into(), g);
+                    }
+                }
                 rec.origin = "import".into();
                 out.records.push(Parsed { raw: raw_s, record: std::mem::take(&mut rec), issues: vec![], confidence: 1.0 });
                 continue;
@@ -228,9 +244,10 @@ pub fn export(refs: &[&Reference]) -> String {
         w(&mut o, "PB", r.f("publisher"));
         w(&mut o, "CY", r.f("publisher_place"));
         w(&mut o, "SN", if r.has("isbn") { r.f("isbn") } else { r.f("issn") });
-        w(&mut o, "ET", r.f("edition"));
+        let software = matches!(r.rtype.as_str(), "software" | "dataset");
+        w(&mut o, "ET", if software && !r.has("edition") { r.f("version") } else { r.f("edition") });
         w(&mut o, "LA", r.f("language"));
-        w(&mut o, "M3", r.f("genre"));
+        w(&mut o, "M3", if software && !r.has("genre") { r.f("medium") } else { r.f("genre") });
         w(&mut o, "AB", r.f("abstract"));
         w(&mut o, "N1", r.f("note"));
         for t in &r.tags {

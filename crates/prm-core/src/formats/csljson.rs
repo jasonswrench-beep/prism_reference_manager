@@ -46,6 +46,17 @@ fn csl_to_type(t: &str, item: &Value) -> &'static str {
         "standard" => "standard",
         "pamphlet" => "pamphlet",
         "classic" => "classic",
+        // The DOI registry answers with its own type names.
+        "journal-article" => "article-journal",
+        "book-chapter" | "book-section" | "book-part" | "reference-entry" => "chapter",
+        "monograph" | "reference-book" => "book",
+        "edited-book" => "edited-book",
+        "proceedings-article" => "paper-conference",
+        "posted-content" => "preprint",
+        "dissertation" => "thesis",
+        "report-component" | "report-series" => "report",
+        "peer-review" => "review",
+        "database" => "dataset",
         _ => "document",
     }
 }
@@ -118,6 +129,21 @@ fn date_of(v: &Value) -> Option<PartialDate> {
     v.as_str().and_then(PartialDate::parse)
 }
 
+/// The date of the printed issue in a registry record, when it has one. The registry's
+/// "issued" is the earliest date, which for many articles is the online-first date.
+pub fn issue_date(item: &Value) -> Option<PartialDate> {
+    [&item["journal-issue"]["published-print"], &item["published-print"]].into_iter().find_map(|v| date_of(v).filter(|d| d.year.is_some()))
+}
+
+/// An abstract without the registry's JATS markup and without a leading "Abstract" heading.
+pub fn plain_abstract(a: &str) -> String {
+    let a = re!(r"(?i)</(?:jats:)?title>").replace_all(a, ": ");
+    let text = re!(r"<[^>]+>").replace_all(&a, " ");
+    let text = crate::lookup::html_unescape(&text.split_whitespace().collect::<Vec<_>>().join(" ")).replace(" : ", ": ").replace(" :", ":");
+    let text = text.strip_prefix("Abstract").or_else(|| text.strip_prefix("ABSTRACT")).unwrap_or(&text);
+    text.trim_start_matches(['.', ':', ' ']).to_string()
+}
+
 fn name_of(v: &Value) -> Name {
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     if !s("literal").is_empty() {
@@ -177,7 +203,37 @@ pub fn parse(text: &str) -> ParseOutput {
                 }
             }
         }
+        if let Some(a) = r.fields.get("abstract").filter(|a| a.contains("<jats:") || a.contains("<p>")).cloned() {
+            r.fields.insert("abstract".into(), plain_abstract(&a));
+        }
+        // Crossref names: an article number, and a subtitle kept apart from the title.
+        if r.rtype == "article-journal" {
+            if let Some(n) = obj.get("article-number").and_then(str_of) {
+                if r.f("page").trim() == n.trim() {
+                    r.fields.remove("page");
+                }
+                r.fields.insert("article_number".into(), n);
+                used.insert("article-number");
+            }
+            let p = r.f("page").trim().to_string();
+            if !r.has("article_number") && re!(r"^(?:[eE]\d+|\d{5,})$").is_match(&p) {
+                r.fields.remove("page");
+                r.fields.insert("article_number".into(), p);
+            }
+        }
+        if let Some(sub) = obj.get("subtitle").and_then(|s| s.as_array().and_then(|a| a.first()).or(Some(s))).and_then(str_of).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            let t = r.title().trim().to_string();
+            if !t.is_empty() && !crate::util::sort_key(&t).contains(&crate::util::sort_key(&sub)) {
+                let sep = if t.ends_with([':', '?', '!']) { " " } else { ": " };
+                r.fields.insert("title".into(), format!("{t}{sep}{sub}"));
+            }
+            used.insert("subtitle");
+        }
         r.issued = obj.get("issued").and_then(date_of);
+        // The year of the issue, not of the first online version.
+        if let Some(d) = issue_date(&item) {
+            r.issued = Some(d);
+        }
         r.accessed = obj.get("accessed").and_then(date_of);
         r.original_date = obj.get("original-date").and_then(date_of);
         if let Some(k) = obj.get("citation-key").and_then(|x| x.as_str()) {

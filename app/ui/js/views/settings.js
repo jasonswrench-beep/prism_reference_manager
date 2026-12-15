@@ -132,7 +132,8 @@ registerView("settings", {
             btn("Take the getting-started tour", { onClick: async () => { const { tour } = await import("../quick.js"); tour(); } }))));
     }
     if (tab === "library") {
-      const info = S.info?.library;
+      // Counts are read when the page opens: notes and files change without a reload.
+      const info = S.info?.library ? await call("library.info").catch(() => S.info.library) : null;
       if (info) {
         const rules = S.settings.save_rules || {};
         const rule = (k, label, help) => {
@@ -231,7 +232,7 @@ registerView("settings", {
           field("Backup folder", h("div.row", h("input", { value: s.backup_dir, placeholder: "Inside the library (backups folder)", readOnly: true }), btn("Choose…", { onClick: async () => { const p = await call("dialog.pick_folder", { title: "Choose a backup folder (ideally on another drive)" }); if (p) saveSettings({ backup_dir: p }); } }), s.backup_dir ? btn("Reset", { onClick: () => saveSettings({ backup_dir: "" }) }) : null), "A folder on another drive protects against disk failure."),
           h("label.row", { for: "bf" }, h("input", { type: "checkbox", id: "bf", checked: s.backup_include_files, on: { change: (e) => saveSettings({ backup_include_files: e.target.checked }) } }), "Include attached files (larger backups)"),
           h("p.small.muted", s.last_backup ? `Last backup ${fmtDate(s.last_backup)}. Each backup is verified after it is written.` : "No backup has been made yet."),
-          h("div.btn-row", btn("Back up now…", { kind: "primary", onClick: () => dialogs.backupNow() }), btn("Verify a backup…", { onClick: () => dialogs.verifyBackup() }), btn("Restore a backup…", { onClick: () => dialogs.restoreBackup() }), btn("Export complete package…", { onClick: () => dialogs.exportPackage() })),
+          h("div.btn-row", btn("Back up now…", { kind: "primary", onClick: () => dialogs.backupNow() }), btn("Verify a backup…", { onClick: () => dialogs.verifyBackup() }), btn("Restore a backup…", { onClick: () => dialogs.restoreBackup() }), btn("Export complete package…", { onClick: () => dialogs.exportPackage() }), btn("Open a library package…", { onClick: () => dialogs.openPackage() })),
           bl?.backups?.length ? h("details", h("summary", `${bl.backups.length} backups in ${bl.dir}`), h("ul.small", bl.backups.slice(0, 20).map((b) => h("li", `${b.name} (${(b.size / 1048576).toFixed(1)} MB)`)))) : null),
         card("Trash", field("Delete items from the trash after", select([["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "One year"]], String(s.trash_retention_days), { on: { change: (e) => saveSettings({ trash_retention_days: +e.target.value }) } })),
           btn("Empty trash now", { kind: "danger", onClick: async () => { if (await confirmDialog("Empty trash", "Permanently delete everything in the trash, with its files and annotations? This cannot be undone.", { ok: "Empty trash", kind: "danger" })) { const n = await call("refs.empty_trash", { confirmed: true }); toast(`${n} items deleted permanently`, "success"); await refresh(); } } })),
@@ -311,8 +312,8 @@ registerView("settings", {
         h("div.btn-row", { style: { marginTop: "8px" } }, btn("Network activity log", { onClick: () => dialogs.network() }))),
         card("Privacy", h("ul",
           h("li", "No telemetry and no account. Lookups happen only when you ask, or, if you allow it, for PDFs you import and PDFs that appear in a watched folder."),
-          h("li", "PDFs and notes are never sent anywhere by this program. Each project can also forbid all outside requests:"),
-          S.project ? h("li", h("label.row", { for: "pol" }, h("input", { type: "checkbox", id: "pol", checked: !!S.project.project.policy_no_external, on: { change: async (e) => { await call("projects.update", { project: { ...S.project.project, policy_no_external: e.target.checked } }); await refresh(); } } }), `Block outside requests for “${S.project.project.title}”`)) : null,
+          h("li", "PDFs and notes are never sent anywhere by this program. Each project can also forbid all outside requests:",
+            S.project ? h("div", { style: { marginTop: "4px" } }, h("label.row", { for: "pol" }, h("input", { type: "checkbox", id: "pol", checked: !!S.project.project.policy_no_external, on: { change: async (e) => { await call("projects.update", { project: { ...S.project.project, policy_no_external: e.target.checked } }); await refresh(); } } }), `Block outside requests for “${S.project.project.title}”`)) : null),
           h("li", "Diagnostic bundles are created only when you ask, and you can read them before saving.")),
           btn("Diagnostic bundle…", { onClick: () => dialogs.diagnostics() })));
     }

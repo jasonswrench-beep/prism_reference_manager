@@ -384,6 +384,47 @@ impl Library {
 }
 
 /// Build a new library at `target` from the mirror folder `mirror` alone.
+/// What differs between two libraries, by table: (table, records in a, records in b, records
+/// that are not the same). An import that was not finished, and the state that is worked out
+/// afresh for copied citations, are not written to the mirror and do not count.
+pub fn compare_stores(a: &Store, b: &Store) -> Result<(usize, Vec<(String, usize, usize, usize)>)> {
+    let load = |s: &Store| -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        let mut out = BTreeMap::new();
+        for t in TABLES {
+            let mut st = s.conn.prepare(&format!("SELECT id, data FROM {t}"))?;
+            let mut rows = BTreeMap::new();
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+                let (id, d) = row?;
+                let mut v: Value = serde_json::from_str(&d)?;
+                if *t == "import_batches" && matches!(v.get("state").and_then(|s| s.as_str()), Some("staged" | "cancelled")) {
+                    continue;
+                }
+                if *t == "copy_events" {
+                    if let Some(o) = v.as_object_mut() {
+                        for k in ["changed", "current_text", "current_html", "change_reason"] {
+                            o.remove(k);
+                        }
+                    }
+                }
+                rows.insert(id, canonical_json(&v));
+            }
+            out.insert(t.to_string(), rows);
+        }
+        Ok(out)
+    };
+    let (x, y) = (load(a)?, load(b)?);
+    let total = x.values().map(|v| v.len()).sum();
+    let mut differ = vec![];
+    for (t, rows) in &x {
+        let other = &y[t];
+        let n = rows.iter().filter(|(id, d)| other.get(*id) != Some(d)).count() + other.keys().filter(|id| !rows.contains_key(*id)).count();
+        if n > 0 {
+            differ.push((t.clone(), rows.len(), other.len(), n));
+        }
+    }
+    Ok((total, differ))
+}
+
 pub fn reconstruct(mirror: &Path, target: &Path) -> Result<Store> {
     if target.join(crate::store::DB_FILE).exists() {
         return Err(Error::user("Choose an empty folder for the rebuilt library."));

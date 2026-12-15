@@ -475,6 +475,31 @@ impl Library {
         Ok(r)
     }
 
+    /// Mark every value of these sources as checked; the number of sources that changed.
+    pub fn confirm_all(&mut self, ids: &[String]) -> Result<usize> {
+        let mut changed = vec![];
+        for id in ids {
+            let mut r = self.store.must::<Reference>(id)?;
+            let mut any = false;
+            for p in r.provenance.values_mut().filter(|p| p.review == "unreviewed") {
+                p.review = "reviewed".into();
+                any = true;
+            }
+            if any {
+                changed.push(r);
+            }
+        }
+        if !changed.is_empty() {
+            self.write("Mark values as checked", |tx| {
+                for r in &changed {
+                    tx.put(r)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(changed.len())
+    }
+
     /// Automatically filled values below the review threshold that nobody has checked yet.
     pub fn values_to_check(r: &Reference) -> Vec<String> {
         r.provenance

@@ -116,12 +116,20 @@ fn from_csl(text: &str) -> Option<Reference> {
     let p = formats::parse("csljson", &wrapped, None);
     p.records.into_iter().next().map(|p: Parsed| {
         let mut r = p.record;
+        // Only an online date is known for an article in a numbered issue: the issue may be
+        // of a later year.
+        let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+        let v = if v.is_array() { &v[0] } else { &v };
+        let online_only = v.get("published-online").is_some() && formats::csljson::issue_date(v).is_none();
+        if online_only && r.rtype == "article-journal" && r.has("issue") {
+            r.overflow.insert("lookup:online-date".into(), r.year().map(|y| y.to_string()).unwrap_or_default());
+        }
         r.overflow.retain(|k, _| !matches!(k.as_str(), "csl:reference" | "csl:link" | "csl:license" | "csl:indexed" | "csl:deposited" | "csl:created" | "csl:content-domain" | "csl:member" | "csl:prefix" | "csl:source" | "csl:score" | "csl:references-count" | "csl:is-referenced-by-count" | "csl:published-print" | "csl:published-online" | "csl:published" | "csl:issued" | "csl:journal-issue" | "csl:subject" | "csl:funder" | "csl:assertion" | "csl:alternative-id" | "csl:relation" | "csl:update-policy" | "csl:original-title" | "csl:subtitle"));
         r
     })
 }
 
-fn html_unescape(s: &str) -> String {
+pub(crate) fn html_unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'")
 }
 
@@ -253,10 +261,7 @@ pub fn fetch_abstract(doi: &str, log: &mut dyn FnMut(&str, &str, &str, bool, &st
     log("abstract", "api.crossref.org", &d, res.is_ok(), res.as_ref().err().map(|e| e.to_string()).unwrap_or_default().as_str());
     let v: serde_json::Value = serde_json::from_str(&res?)?;
     let Some(a) = v["message"]["abstract"].as_str() else { return Ok(None) };
-    // Strip the markup the registry uses (JATS) and a leading "Abstract" heading.
-    let text = re!(r"<[^>]+>").replace_all(a, " ");
-    let text = html_unescape(&text.split_whitespace().collect::<Vec<_>>().join(" "));
-    let text = text.trim_start_matches("Abstract").trim_start_matches(['.', ':', ' ']).to_string();
+    let text = formats::csljson::plain_abstract(a);
     Ok(if text.len() < 40 { None } else { Some(text) })
 }
 
@@ -343,7 +348,13 @@ pub fn resolve(kind: &str, id: &str, may: &dyn Fn(&str) -> bool, log: &mut dyn F
                                 res.conflicts.push(format!("A second resolver gives the title “{t}”."));
                             }
                         }
-                        if let Some(y) = m["issued"]["date-parts"][0][0].as_i64() {
+                        // The registry's own record may name the issue's date when the first answer did not.
+                        let issue = formats::csljson::issue_date(m);
+                        if let Some(d) = issue.clone().filter(|_| r.overflow.contains_key("lookup:online-date")) {
+                            r.issued = Some(d);
+                            r.overflow.remove("lookup:online-date");
+                        }
+                        if let Some(y) = issue.and_then(|d| d.year.map(i64::from)).or_else(|| m["issued"]["date-parts"][0][0].as_i64()) {
                             if r.year() == Some(y as i32) {
                                 res.corroboration.push("Year confirmed".into());
                             } else {
@@ -477,16 +488,24 @@ pub fn resolve(kind: &str, id: &str, may: &dyn Fn(&str) -> bool, log: &mut dyn F
             formats::finish(&mut r);
             r.origin = "import".into();
             crate::provenance::stamp(&mut r, &format!("lookup:{kind}"), web_base, &crate::util::now());
+            if let Some(y) = r.overflow.remove("lookup:online-date") {
+                crate::provenance::contradicted(&mut r, "issued");
+                res.conflicts.push(format!("The registry gives only the online date ({y}). Check the year of the issue."));
+            }
+            if r.rtype == "article-journal" && !r.has("article_number") && re!(r"^\d+$").is_match(r.f("page").trim()) {
+                crate::provenance::contradicted(&mut r, "page");
+                res.conflicts.push(format!("Pages is “{}”: check whether this is an article number.", r.f("page").trim()));
+            }
             for c in &res.conflicts {
                 if c.contains("title") {
                     crate::provenance::contradicted(&mut r, "title");
                 }
-                if c.contains("year") {
+                if c.contains("gives the year") {
                     crate::provenance::contradicted(&mut r, "issued");
                 }
             }
             res.ok = true;
-            res.message = if res.conflicts.is_empty() { "Found. Review before adding.".into() } else { "Found, with disagreements between resolvers. Review carefully.".into() };
+            res.message = if res.conflicts.is_empty() { "Found. Review before adding.".into() } else { "Found, with points to check. Review carefully.".into() };
             res.candidate = Some(r);
         }
         Err(e) => res.message = e.to_string(),

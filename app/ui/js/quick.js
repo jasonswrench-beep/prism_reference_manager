@@ -125,6 +125,9 @@ export function quickAdd() {
   const status = h("div#qa-status.quick-status", { role: "status", "aria-live": "polite" });
   const box = h("div.palette.quick-add", { role: "dialog", "aria-label": "Quick add" }, input, status);
   let pending = null;
+  // After a look-up the text is selected, so the next identifier replaces it instead of
+  // joining onto it.
+  const ready = () => { if (document.activeElement === input) input.select(); };
   const close = () => { box.remove(); prev?.focus?.(); };
   const project = () => S.project?.project.id || "";
   const show = (...kids) => clear(status, ...kids);
@@ -144,11 +147,13 @@ export function quickAdd() {
       }
       const [kind, id] = ids[0];
       const r = await call("lookup.resolve", { kind, id, project_id: project() });
+      ready();
       if (!r.ok || !r.candidate) { show(h("span.status-review", icon("warn", 14), ` ${r.message || "Nothing was found."}`)); return; }
       const c = r.candidate;
       pending = { kind: "ref", ref: c, conflicts: r.conflicts };
       show(h("div", h("strong", c.fields.title || "(no title)"), h("div.small.muted", [(c.creators || []).map((x) => x.name.family || x.name.literal).slice(0, 3).join(", "), c.issued?.year, c.fields.container_title].filter(Boolean).join(" • ")),
-        r.conflicts.length ? h("div.small.status-review", icon("warn", 13), " Resolvers disagree; you will review it first.") : null,
+        r.conflicts.length ? h("div.small.status-review", icon("warn", 13), ` ${r.conflicts.join(" ")} You will review it first.`) : null,
+        ids.length > 1 ? h("div.small.status-review", icon("info", 13), ` ${ids.length} identifiers were found; only ${id} is looked up here. Add the others one at a time, or use Import › Paste a bibliography.`) : null,
         h("div.small.muted", `Press Enter to add${S.project ? ` to ${S.project.project.title}` : " to the library"}, Esc to cancel.`)));
     } catch (e) { show(h("span.status-review", icon("warn", 14), " " + e.message)); }
   }

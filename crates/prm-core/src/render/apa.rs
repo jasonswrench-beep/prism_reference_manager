@@ -431,8 +431,29 @@ pub fn cite(items: &[CiteItem], narrative: bool, refs: &[&Reference], ctx: &Cont
     }
 
     if narrative {
-        let n = ordered.len();
-        for (idx, (item, r)) in ordered.iter().enumerate() {
+        // Works by the same authors share one name: "Graziotin et al. (2017a, 2017b)". The
+        // group stands where its first work stands, its years in reference-list order.
+        let author = |r: &Reference| {
+            let mut a = Out::default();
+            if r.rtype == "personal-communication" || !intext_author(r, &d, "and", &ctx.protected_terms, &mut a) { None } else { Some(a.text()) }
+        };
+        let plain = |i: &CiteItem| i.prefix.is_empty() && i.suffix.is_empty() && i.locator.is_empty() && !i.suppress_author;
+        let mut groups: Vec<(Option<String>, Vec<(&CiteItem, &Reference)>)> = Vec::new();
+        for (item, r) in &ordered {
+            let a = author(r).filter(|_| plain(item));
+            match groups.iter_mut().find(|(k, _)| a.is_some() && *k == a) {
+                Some((_, g)) => g.push((item, r)),
+                None => groups.push((a, vec![(item, r)])),
+            }
+        }
+        for (_, g) in groups.iter_mut().filter(|(_, g)| g.len() > 1) {
+            let mut sorted: Vec<&Reference> = g.iter().map(|(_, r)| *r).collect();
+            sort_refs(&mut sorted);
+            g.sort_by_key(|(_, r)| sorted.iter().position(|x| x.id == r.id).unwrap_or(0));
+        }
+        let n = groups.len();
+        for (idx, (_, group)) in groups.iter().enumerate() {
+            let (item, r) = &group[0];
             if idx > 0 {
                 out.t(if idx == n - 1 { if n > 2 { ", and " } else { " and " } } else { ", " });
             }
@@ -446,7 +467,14 @@ pub fn cite(items: &[CiteItem], narrative: bool, refs: &[&Reference], ctx: &Cont
                     out.t("Anonymous");
                 }
                 out.t(" (");
-                out.t(&intext_year(r, &d));
+                let mut years: Vec<String> = Vec::new();
+                for (_, w) in group {
+                    let y = intext_year(w, &d);
+                    if !years.contains(&y) {
+                        years.push(y);
+                    }
+                }
+                out.t(&years.join(", "));
             }
             let loc = locator_text(&item.locator_label, &item.locator);
             if !loc.is_empty() {

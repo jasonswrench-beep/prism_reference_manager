@@ -216,6 +216,12 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
 
 /// Restore a verified backup into a new, empty folder. The live library is never overwritten.
 pub fn restore(path: &Path, target: &Path) -> Result<VerifyReport> {
+    restore_with(path, target, &|_, _, _| {})
+}
+
+/// `restore`, telling `progress` the step and how far it is.
+pub fn restore_with(path: &Path, target: &Path, progress: &dyn Fn(&str, usize, usize)) -> Result<VerifyReport> {
+    progress("Verifying the backup", 0, 0);
     let report = verify(path)?;
     if !report.ok {
         return Err(Error::user("The backup did not pass verification, so nothing was restored. See the verification report."));
@@ -226,7 +232,9 @@ pub fn restore(path: &Path, target: &Path) -> Result<VerifyReport> {
     std::fs::create_dir_all(target)?;
     let f = std::fs::File::open(path)?;
     let mut z = zip::ZipArchive::new(f)?;
-    for i in 0..z.len() {
+    let entries = z.len();
+    for i in 0..entries {
+        progress("Writing files", i, entries);
         let mut e = z.by_index(i)?;
         let Some(name) = e.enclosed_name() else { continue };
         if name.to_string_lossy() == "manifest.json" {
@@ -262,8 +270,9 @@ pub fn restore(path: &Path, target: &Path) -> Result<VerifyReport> {
             }
         }
     }
+    progress("Building the search index", 0, 0);
     crate::search::rebuild(&s.conn)?;
-    s.rebuild_mirror()?;
+    s.rebuild_mirror_with(&|i, n| progress("Writing the text copy of the library", i, n))?;
     let mut log = format!("Restored from {} on {}\n", path.display(), now());
     for r in &removed {
         log.push_str(&format!("Not restored: {r}\n"));

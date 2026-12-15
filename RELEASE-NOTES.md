@@ -1,5 +1,30 @@
 # Release notes
 
+## Not yet released
+
+- **Paste a bibliography.** Names with initials, "Jr.", "&" and "et al." are read as people. A
+  list with a name the program had to guess is marked for review.
+- **DOI look-up.** The article type, subtitle, article number and the year of the issue are read
+  correctly, and abstracts come in without markup. When the registry gives only the online date,
+  the review says so.
+- **RIS files.** Group authors stay whole, software keeps its version and format, and the
+  publication year comes from PY. A generic record is no longer read as an interview.
+- **Import review.** The same work twice in one file is pointed out. Titles can be changed to
+  sentence case. A record you open and save there counts as checked.
+- **Checking sources.** "Mark as checked" is offered for every imported value, for one source or
+  several. Clean up has a new check: a year earlier than the issue.
+- **Citing.** Works by the same authors share the name in a narrative citation, as in
+  "Graziotin et al. (2017a, 2017b)". Quick copy and Changed since copying show titles.
+- **Library.** A new search clears the selection, and Esc or Clear selection does too. Save as
+  smart collection is always offered with a search.
+- **Reader and notes.** Words split at a line end and separate accents are joined when text is
+  marked, with a button for older marks. Locators read "para.", "Section" and so on. Exported
+  quotations match Copy quote with citation.
+- **Library files.** Restoring a backup no longer stops the window and shows its progress. A
+  complete package can be opened from Settings. The text mirror can be rebuilt
+  with a button, and an unfinished import no longer makes it look different.
+- **Diagnostics.** The whole folder path is hidden unless you ask for full paths.
+
 ## 1.0.1 (2026-12-05)
 
 - **Library tree.** A click anywhere on an item in the library tree chooses it, not only a click

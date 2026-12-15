@@ -1,7 +1,7 @@
 // Library: collection tree, source list and inspector.
 
 import { call } from "../api.js";
-import { h, clear, icon, iconBtn, btn, toast, modal, confirmDialog, promptDialog, select, field, showError, fmtDate, runsHtml, tabs, announce, closeTopDialog } from "../dom.js";
+import { h, clear, icon, iconBtn, btn, toast, modal, confirmDialog, promptDialog, select, field, showError, fmtDate, runsHtml, tabs, announce, closeTopDialog, locatorText } from "../dom.js";
 import { S, registerView, go, refresh, manuscript } from "../app.js";
 import * as dialogs from "../dialogs.js";
 import { sourceEditor, fieldLabel, needsCheck, sourceLabel, confidenceBadge } from "../editor.js";
@@ -309,6 +309,8 @@ registerView("library", {
     let t;
     searchBox.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => {
       const was = st.search.trim();
+      // A new search shows other sources: nothing hidden stays selected.
+      if (st.search !== searchBox.value) { st.selected.clear(); st.focus = null; }
       st.search = searchBox.value; st.offset = 0;
       // Searching sorts by relevance until the person picks another order; clearing restores it.
       if (!was && st.search.trim() && !st.sortChosen) { st.sortBefore = st.sort; st.sort = "relevance"; }
@@ -423,6 +425,7 @@ registerView("library", {
       } catch (e) { clear(listBox); showError(e, listBox); }
     };
     const cols = [["authors", "Author"], ["year", "Year"], ["title", "Title"], ["reading", "Read"], ["pdf", "PDF"]];
+    const clearSelection = () => { st.selected.clear(); st.focus = null; S.params.selected = ""; drawList(); drawInspector(); };
     const drawBulk = () => {
       clear(bulk);
       const n = st.selected.size;
@@ -439,6 +442,9 @@ registerView("library", {
       for (const c of page?.corrections || []) bulk.append(h("span.small.status-review", icon("info", 13), ` No exact match for “${c.word}”; also searched ${c.used.map((u) => `“${u}”`).join(", ")}.`));
       if (page?.pending_index && st.search) bulk.append(h("span.small.status-review", { title: "Full text of some PDFs is not indexed yet; open them in the Reader to index." }, icon("clock", 14), ` ${page.pending_index} PDFs not yet indexed`));
       bulk.append(h("span.grow"));
+      const saveSearch = () => btn("Save as smart collection", { small: true, onClick: async () => { const n2 = await promptDialog("Save search", "Name", st.search); if (n2) { await call("collections.save", { collection: { name: n2, query: st.search } }); go("library"); } } });
+      if (n && st.search) bulk.append(saveSearch());
+      if (n) bulk.append(btn("Clear selection", { small: true, kind: "ghost", title: "Select nothing (Esc in the list)", onClick: () => clearSelection() }));
       if (n) {
         bulk.append(
           S.project && st.scope !== "project" ? btn("Add to project", { small: true, onClick: async () => { const k = await call("projects.add_sources", { id: S.project.project.id, ids: [...st.selected] }); toast(`${k} added to ${S.project.project.title}`, "success"); await refresh(); } }) : null,
@@ -496,6 +502,7 @@ registerView("library", {
             let close;
             const item = (label, run) => h("button.menu-item", { type: "button", role: "menuitem", style: { display: "block", width: "100%" }, on: { click: () => { close(); run(); } } }, label);
             close = popover(e.currentTarget, h("div", { role: "menu", "aria-label": "Clean up", style: { minWidth: "240px" } },
+              item("Mark values as checked", async () => { const k = await call("refs.confirm_all", { ids }); toast(k ? `${k} source${k === 1 ? "" : "s"} marked as checked. Undo is available.` : "Every value was checked already.", "success"); drawInspector(); }),
               item("Find missing DOIs", () => dialogs.cleanup("doi", ids)),
               item("Fetch missing abstracts", () => dialogs.cleanup("abstract", ids)),
               item("Titles to sentence case", () => dialogs.cleanup("title_case", ids)),
@@ -506,7 +513,7 @@ registerView("library", {
           n === 2 ? btn("Compare", { small: true, onClick: () => dialogs.compareRecords(...st.selected) }) : null,
           btn("Trash", { small: true, kind: "danger", icon: "trash", onClick: async () => { const k = await call("refs.trash", { ids: [...st.selected] }); toast(`${k} moved to trash`, "success", { action: { label: "Undo", run: async () => { await call("undo"); await refresh(); } } }); st.selected.clear(); await refresh(); } }));
       } else if (st.search) {
-        bulk.append(btn("Save as smart collection", { small: true, onClick: async () => { const n2 = await promptDialog("Save search", "Name", st.search); if (n2) { await call("collections.save", { collection: { name: n2, query: st.search } }); go("library"); } } }));
+        bulk.append(saveSearch());
       }
     };
     const drawList = () => {
@@ -637,6 +644,7 @@ registerView("library", {
       if (e.key === "PageDown") j = Math.min(rows.length - 1, i + 15);
       if (e.key === "PageUp") j = Math.max(0, i - 15);
       if (j !== null) { e.preventDefault(); rows[j].focus(); selectRow(page.rows[j].id, j, e.shiftKey ? { shiftKey: true } : null); return; }
+      if (e.key === "Escape" && st.selected.size) { e.preventDefault(); clearSelection(); return; }
       if (e.key === " ") { e.preventDefault(); selectRow(page.rows[i].id, i, { ctrlKey: true }); }
       if (e.key === "Enter") { e.preventDefault(); page.rows[i].has_pdf ? go("reader", { ref: page.rows[i].id }) : editSelected(); }
       if (e.key === "Delete") { e.preventDefault(); bulk.querySelector(".btn.danger")?.click(); }
@@ -731,7 +739,7 @@ registerView("library", {
         body.append(h("div.btn-row", btn("New note", { small: true, icon: "plus", onClick: () => go("notes", { newFor: r.id }) })));
         for (const n of d.notes) body.append(h("div.note-card.kind-" + n.kind, h("header", n.kind === "quotation" ? icon("quote") : icon("notes"), n.kind, h("span.grow"), n.project_id ? h("span.small.muted", "Project") : h("span.small.muted", "Library-wide")),
           n.exact_text ? h("div.body", "“" + n.exact_text + "”") : null, n.body ? h("div.body", n.body) : null,
-          n.locator ? h("footer", `${n.locator_label || "page"} ${n.locator}`) : n.anchor_state === "unresolved" ? h("footer.status-review", icon("warn", 13), " Locator not confirmed") : null));
+          n.locator ? h("footer", locatorText(n.locator_label, n.locator)) : n.anchor_state === "unresolved" ? h("footer.status-review", icon("warn", 13), " Locator not confirmed") : null));
         if (!d.notes.length) body.append(h("div.empty.small", "No notes for this source in this project."));
       } else {
         body.append(h("p.small.muted", "Where each value came from, when, and for values filled in automatically how sure that source is. Choose a field to see who changed it and restore an earlier value."));
@@ -739,6 +747,9 @@ registerView("library", {
         const toCheck = fs.filter((f) => needsCheck(r.provenance?.[f]));
         if (toCheck.length) body.append(h("div.notice.warn", icon("warn"), h("span.grow", `${toCheck.length === 1 ? "One value was" : toCheck.length + " values were"} filled in automatically with low confidence: ${toCheck.map((f) => fieldLabel(f)).join(", ")}. Check ${toCheck.length === 1 ? "it" : "them"} against the source.`),
           btn("Mark all as checked", { small: true, onClick: async () => { await call("refs.confirm_values", { id: r.id, fields: toCheck }); toast("Marked as checked. Undo is available.", "success"); drawInspector(); } })));
+        const unchecked = Object.entries(r.provenance || {}).filter(([, p]) => p.review === "unreviewed" && !p.user_edited).map(([f]) => f);
+        if (!toCheck.length && unchecked.length) body.append(h("div.row", { style: { margin: "6px 0" } }, h("span.grow.small.muted", "You have not marked these imported values as checked, so Cite lists this source under Source identity."),
+          btn("Mark as checked", { small: true, onClick: async () => { await call("refs.confirm_values", { id: r.id, fields: unchecked }); toast("Marked as checked. Undo is available.", "success"); drawInspector(); } })));
         body.append(h("table.table", h("tbody", fs.map((f) => { const p = r.provenance?.[f]; return h("tr", h("td", fieldLabel(f) === f ? f : fieldLabel(f)),
           h("td.small.muted", p ? `${sourceLabel(p.source)}${p.user_edited ? " (edited)" : ""} • ${fmtDate(p.time)}` : ""),
           h("td.small", confidenceBadge(p), needsCheck(p) ? btn("Checked", { small: true, kind: "ghost", title: "I checked this value against the source", onClick: async () => { await call("refs.confirm_values", { id: r.id, fields: [f] }); drawInspector(); } }) : null),

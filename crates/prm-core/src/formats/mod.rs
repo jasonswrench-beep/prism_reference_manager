@@ -102,9 +102,32 @@ pub fn finish(r: &mut Reference) {
         }
     }
     r.creators.retain(|c| !c.name.is_empty());
+    // Software and datasets have a version, not an edition.
+    if matches!(r.rtype.as_str(), "software" | "dataset") {
+        if let Some(e) = r.fields.remove("edition") {
+            let v = re!(r"(?i)^v(?:ersion|er\.?)?\s*(\d)").replace(&e, "$1").to_string();
+            r.fields.entry("version".into()).or_insert(v);
+        }
+    }
+}
+
+/// Whether a name written without a comma reads as a group ("American Psychological
+/// Association", "R Core Team") and not as "Given Family".
+pub fn looks_like_group(s: &str) -> bool {
+    const WORDS: [&str; 50] = [
+        "association", "university", "institute", "institution", "team", "group", "organization", "organisation", "department", "committee", "council", "centre", "center", "centers", "society", "foundation", "agency",
+        "bureau", "ministry", "commission", "collaboration", "consortium", "office", "network", "inc", "corporation", "company", "ltd", "llc", "gmbh", "administration", "program", "programme", "project", "federation", "academy", "college",
+        "government", "nations", "authority", "initiative", "laboratory", "statistics", "developers", "contributors", "of", "for", "the", "and", "&",
+    ];
+    let words: Vec<String> = s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '&').to_lowercase()).collect();
+    words.len() > 1 && words.iter().any(|w| WORDS.contains(&w.as_str()))
 }
 
 pub fn person(role: &str, s: &str) -> Creator {
+    let t = s.trim();
+    if !t.contains(',') && !t.starts_with('{') && looks_like_group(t) {
+        return Creator { role: role.into(), name: Name::org(t) };
+    }
     Creator { role: role.into(), name: Name::parse(s) }
 }
 

@@ -22,7 +22,7 @@ function drawModes() {
 }
 
 function drawList() {
-  clear(list, ...results.map((r, i) => h("li", { role: "option", id: "qc" + i, "aria-selected": String(i === sel), on: { mousedown: (e) => { e.preventDefault(); sel = i; copy(); } } }, r.label)));
+  clear(list, ...results.map((r, i) => h("li", { role: "option", id: "qc" + i, "aria-selected": String(i === sel), on: { mousedown: (e) => { e.preventDefault(); sel = i; copy(); } } }, h("div", r.label), r.title ? h("div.small.muted.ellipsis", r.title) : null)));
   input.setAttribute("aria-activedescendant", results.length ? "qc" + sel : "");
 }
 
@@ -31,7 +31,7 @@ async function search() {
   if (q.length < 2) { results = []; drawList(); return; }
   try {
     const r = await call("search.run", { query: q, limit: 12 });
-    results = r.results.ref_ids.slice(0, 12).map((id) => ({ id, label: r.labels[id] || id }));
+    results = r.results.ref_ids.slice(0, 12).map((id) => ({ id, label: r.labels[id] || id, title: r.titles?.[id] || "" }));
     sel = 0; drawList();
     status.textContent = results.length ? "" : "No source found.";
   } catch (e) { status.textContent = e.message; }
@@ -65,7 +65,7 @@ async function open() {
     const projects = await call("projects.list").catch(() => []);
     const p = projects.find((x) => x.project.id === info.settings.active_project);
     manuscript = p?.project.active_manuscript || "";
-    clear(root, h("div.qc", h("div.row", icon("copy", 18), h("strong", "Quick copy"), h("span.grow"), h("span.small.muted", p ? `${p.project.title}` : "No project: standalone citation")),
+    clear(root, h("div.qc", h("div.row", icon("copy", 18), h("strong", "Quick copy"), h("span.grow"), h("span.small.muted", p ? `Searches the whole library; cites for ${p.project.title}` : "Searches the whole library; no project, so the citation stands alone")),
       input, h("div.row", { style: { gap: "8px", flexWrap: "wrap" } }, modeBox, locator), list, status,
       h("p.small.muted", "Enter copies the citation; then paste it where you are writing. Esc closes.")));
     drawModes();

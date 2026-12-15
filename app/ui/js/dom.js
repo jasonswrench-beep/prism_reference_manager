@@ -325,6 +325,14 @@ export function select(options, value, attrs = {}) {
   return s;
 }
 
+const LOCATOR_PREFIX = { page: "p.", paragraph: "para.", chapter: "Chapter", section: "Section", figure: "Figure", table: "Table", timestamp: "" };
+/** A locator as written on cards: "p. 12", "para. 4", "pp. 12–14", or a time on its own. */
+export function locatorText(label, value) {
+  const k = label || "page";
+  const prefix = k === "page" && /\d\s*[-–,]\s*\d/.test(value) ? "pp." : LOCATOR_PREFIX[k] ?? k;
+  return `${prefix} ${value}`.trim();
+}
+
 export function field(label, control, help) {
   // A label must name the box itself: when the control is a wrapper (a row with a box and a
   // button), point the label at the first form control inside it.

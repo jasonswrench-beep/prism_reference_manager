@@ -76,6 +76,28 @@ pub fn run_with(lib: &Library, duplicates: bool) -> Result<HealthReport> {
             keys.entry(r.citekey.clone()).or_default().push(r.id.clone());
         }
     }
+    // A year earlier than that of an earlier issue of the same volume, or not the year of
+    // another article in the same issue: usually the online-first date.
+    let mut volumes: BTreeMap<(String, String), Vec<(&Reference, i32, Option<u32>)>> = BTreeMap::new();
+    for r in refs.iter().filter(|r| r.rtype == "article-journal" && r.has("volume") && r.has("container_title")) {
+        if let Some(y) = r.year() {
+            volumes.entry((crate::util::sort_key(r.f("container_title")), r.f("volume").trim().to_string())).or_default().push((r, y, r.f("issue").trim().parse().ok()));
+        }
+    }
+    for list in volumes.values() {
+        for (r, y, issue) in list {
+            let later = list.iter().find(|(o, oy, oi)| o.id != r.id && oy > y && match (issue, oi) { (Some(a), Some(b)) => b <= a, _ => false });
+            if let Some((o, oy, _)) = later {
+                items.push(HealthItem {
+                    check: "Year earlier than the issue".into(),
+                    ref_id: r.id.clone(),
+                    title: super::library::short(r.title()),
+                    detail: format!("The year is {y}, but “{}” in the same volume is from {oy}. The year may be that of the first online version.", super::library::short(o.title())),
+                    action: "Check the year printed on the issue".into(),
+                });
+            }
+        }
+    }
     for (k, ids) in keys.iter().filter(|(_, v)| v.len() > 1) {
         for id in ids {
             let title = refs.iter().find(|r| &r.id == id).map(|r| r.title().to_string()).unwrap_or_default();

@@ -359,9 +359,13 @@ impl Library {
         let origin = if matches!(n.origin.as_str(), "ai" | "agent") { format!(" [{} origin: {}]", n.origin.to_uppercase(), n.origin_detail) } else { String::new() };
         b.push(serialize::DocBlock::Para(vec![Run { text: format!("{kind}{}{origin}", if n.title.is_empty() { String::new() } else { format!(": {}", n.title) }), italic: true, ..Default::default() }]));
         if !n.exact_text.is_empty() {
-            let cite = self.note_citation(n, manuscript_id).unwrap_or_else(|| "(source unresolved)".into());
+            let quoted = n.ref_ids.first().and_then(|rid| {
+                let item = CiteItem { ref_id: rid.clone(), locator_label: if n.locator_label.is_empty() { "page".into() } else { n.locator_label.clone() }, locator: n.locator.clone(), ..Default::default() };
+                self.render(&super::CiteRequest { manuscript_id: manuscript_id.into(), items: vec![item], mode: OutputMode::QuoteWithCitation, quote: n.exact_text.clone(), ..Default::default() }).ok().map(|o| o.text)
+            });
+            let text = quoted.unwrap_or_else(|| format!("“{}” (source unresolved)", n.exact_text));
             let edited = if n.exact_text_edited { " [quotation edited after extraction]" } else { "" };
-            b.push(serialize::DocBlock::Quote(vec![Run { text: format!("“{}” {cite}{edited}", n.exact_text), ..Default::default() }]));
+            b.push(serialize::DocBlock::Quote(vec![Run { text: format!("{text}{edited}"), ..Default::default() }]));
         } else if let Some(c) = self.note_citation(n, manuscript_id) {
             if source_derived(&n.kind) || n.kind == "summary" {
                 b.push(serialize::DocBlock::Para(vec![Run { text: format!("Source: {c}"), ..Default::default() }]));

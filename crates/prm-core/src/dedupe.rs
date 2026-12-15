@@ -29,6 +29,8 @@ pub struct Prepared<'a> {
     pub doi: Option<String>,
     pub venue: String,
     pub preprint: bool,
+    /// A part of a book (chapter, entry), which carries the book's ISBN.
+    pub part: bool,
     /// pmid, pmcid, arxiv, isbn, trimmed and lower-cased (empty when absent).
     pub ids: [String; 4],
     pub title_len: usize,
@@ -49,6 +51,7 @@ impl<'a> Prepared<'a> {
             doi: normalize_doi(r.f("doi")),
             venue: sort_key(r.f("container_title")),
             preprint: r.rtype == "preprint",
+            part: r.rtype == "chapter" || r.rtype.starts_with("entry-") || r.rtype == "paper-conference",
         }
     }
 }
@@ -68,7 +71,11 @@ fn score_min(a: &Prepared, b: &Prepared, floor: f32) -> (f32, f32, Option<&'stat
     if a.doi.is_some() && a.doi == b.doi {
         return (1.0, 1.0, Some("Same DOI"));
     }
-    for (i, (_, label)) in ID_KEYS.iter().enumerate() {
+    for (i, (key, label)) in ID_KEYS.iter().enumerate() {
+        // Chapters of one book share its ISBN.
+        if *key == "isbn" && (a.part || b.part) {
+            continue;
+        }
         if !a.ids[i].is_empty() && a.ids[i] == b.ids[i] {
             return (0.98, 1.0, Some(label));
         }

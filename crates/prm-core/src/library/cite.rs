@@ -296,7 +296,7 @@ impl Library {
         out.push(Check {
             state: if unreviewed.is_empty() { "ok".into() } else { "review".into() },
             label: "Source identity".into(),
-            detail: if unreviewed.is_empty() { "Records are user-reviewed. A DOI confirms identity only, not a source's conclusions.".into() } else { format!("Imported values not yet reviewed: {}", unreviewed.join("; ")) },
+            detail: if unreviewed.is_empty() { "Records are reviewed by you. A DOI confirms identity only, not a source's conclusions.".into() } else { format!("Imported values not yet reviewed: {}. Check them against the source, then choose Mark as checked in the Library (Sources tab of the details, or Clean up for several).", unreviewed.join("; ")) },
         });
         let review: Vec<&render::Warning> = r.warnings.iter().filter(|w| w.level == "review").collect();
         let unsupported: Vec<&render::Warning> = r.warnings.iter().filter(|w| w.level == "unsupported").collect();
@@ -314,11 +314,14 @@ impl Library {
                 unsupported.iter().map(|w| w.message.clone()).collect::<Vec<_>>().join(" ")
             } else {
                 format!("{}: {}", style.title, match style.assurance.as_str() {
-                    "verified" => "Verified profile for the tested cases.",
-                    "limited" => "Limited testing. The cases pass but await review by a qualified person.",
-                    "custom_unreviewed" => "Imported style, not reviewed. Check every citation against the style's instructions.",
-                    "untested" => "Not tested in this program. Check every citation against the style's manual.",
-                    _ => "Unsupported case.",
+                    "verified" => "Verified profile for the tested cases.".to_string(),
+                    "limited" => {
+                        let n = |k: &str| style.coverage.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+                        format!("Limited testing. {} of {} test cases pass; {} have been reviewed by a qualified person.", n("passed"), n("cases"), n("reviewed"))
+                    }
+                    "custom_unreviewed" => "Imported style, not reviewed. Check every citation against the style's instructions.".into(),
+                    "untested" => "Not tested in this program. Check every citation against the style's manual.".into(),
+                    _ => "Unsupported case.".into(),
                 })
             },
         });
@@ -601,7 +604,7 @@ impl Library {
         let changed: Vec<ChangedCopy> = copies
             .iter()
             .filter(|c| c.changed && matches!(c.status, CopyStatus::Copied | CopyStatus::Used))
-            .map(|c| ChangedCopy { copy: c.clone(), sources: c.items.iter().filter_map(|i| self.reference(&i.ref_id).ok()).map(|r| short_label(&r)).collect() })
+            .map(|c| ChangedCopy { copy: c.clone(), sources: c.items.iter().filter_map(|i| self.reference(&i.ref_id).ok()).map(|r| format!("{} ({})", short_label(&r), super::refs::short(r.title()))).collect() })
             .collect();
         let set_refs = self.context_refs(manuscript_id)?;
         let check_refs = if set_refs.is_empty() { self.references(&self.store.by::<ProjectSource>("project_id", &m.project_id)?.into_iter().map(|p| p.ref_id).collect::<Vec<_>>())? } else { set_refs };

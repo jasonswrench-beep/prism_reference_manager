@@ -8,7 +8,7 @@ import { S, refresh, manuscript, loadInfo } from "./app.js";
 export function assurance(a) {
   return ({
     verified: ["Verified profile", "success", "Every approved test case passes and has been reviewed."],
-    limited: ["Limited testing", "attention", "Test cases pass but await review by a qualified person."],
+    limited: ["Limited testing", "attention", "The test cases pass, but not all of them have been reviewed by a qualified person yet. Style checks shows the numbers."],
     untested: ["Untested", "attention", "Bundled style with no test cases run in this program. Check every citation."],
     custom_unreviewed: ["Imported, not reviewed", "attention", "Imported style file. It has not been tested or reviewed here."],
   })[a] || ["Unsupported", "danger", "This style cannot be used."];

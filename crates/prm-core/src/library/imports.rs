@@ -282,7 +282,7 @@ impl Library {
             if p.confidence < 0.7 && status == "new" {
                 status = "unresolved".into();
             }
-            if rec.rtype == "document" && status == "new" {
+            if rec.rtype == "document" && matches!(status.as_str(), "new" | "unresolved") {
                 issues.push("Type not recognized; review it.".into());
             }
             *summary.entry(status.clone()).or_default() += 1;
@@ -297,6 +297,30 @@ impl Library {
         let mut errors_note = parsed.errors.clone();
         if let Some(b) = already {
             errors_note.push(format!("This exact file was imported on {}. Matching records are marked as duplicates.", &b.committed.get(..10).unwrap_or("")));
+        }
+        // The same work twice in this file: keep the fuller record.
+        {
+            let refs: Vec<Reference> = records.iter().map(|r| r.record.clone()).collect();
+            let within = crate::dedupe::find(&refs, 0.9, &decided, &BTreeMap::new());
+            for c in within.iter().filter(|c| c.kind != "version") {
+                let at = |id: &str| refs.iter().position(|r| r.id == id);
+                let (Some(x), Some(y)) = (at(&c.a), at(&c.b)) else { continue };
+                let size = |i: usize| refs[i].fields.len() + refs[i].creators.len();
+                let (keep, extra) = if size(y) > size(x) { (y, x) } else { (x.min(y), x.max(y)) };
+                let (keep, extra) = if size(x) == size(y) { (x.min(y), x.max(y)) } else { (keep, extra) };
+                if !matches!(records[extra].status.as_str(), "new" | "unresolved") || records[keep].decision == "skip" {
+                    continue;
+                }
+                let before = records[extra].status.clone();
+                if let Some(n) = summary.get_mut(&before) {
+                    *n -= 1;
+                }
+                *summary.entry("duplicate".into()).or_default() += 1;
+                let e = &mut records[extra];
+                e.status = "duplicate".into();
+                e.decision = "skip".into();
+                e.match_reason = format!("also in this file as record {} ({})", keep + 1, c.reasons.join(", "));
+            }
         }
         let files_included = records.iter().filter(|r| r.record.overflow.keys().any(|k| k.ends_with(":L1") || k.ends_with("pdf-url") || k.ends_with(":file"))).count();
         self.report_progress("Preparing review", total, total);
@@ -357,9 +381,53 @@ impl Library {
             r.decision = d.into();
         }
         if let Some(rec) = record {
+            let (changed, _) = changed_fields(&r.record, &rec);
             r.record = rec;
-            if r.status == "unresolved" && !r.record.title().trim().is_empty() {
+            // The person opened the record and saved it: its values are checked.
+            let source = format!("import:{}", b.adapter);
+            let t = now();
+            let mut fields: Vec<String> = r.record.fields.keys().cloned().collect();
+            if !r.record.creators.is_empty() {
+                fields.push("creators".into());
+            }
+            if r.record.issued.is_some() {
+                fields.push("issued".into());
+            }
+            for f in fields {
+                let edited = changed.contains(&f);
+                let p = r.record.provenance.entry(f).or_insert_with(|| Provenance { source: source.clone(), time: t.clone(), ..Default::default() });
+                p.review = "reviewed".into();
+                if edited {
+                    *p = Provenance { source: "user".into(), time: t.clone(), user_edited: true, confidence: None, review: "reviewed".into() };
+                }
+            }
+            // What staging asked to check has been looked at; what still needs a value stays.
+            r.issues.retain(|i| ["Changed since", "Your edits", "The DOI matches", "Values for fields"].iter().any(|k| i.starts_with(k)));
+            if r.record.title().trim().is_empty() {
+                r.issues.push("No title".into());
+            } else if r.status == "unresolved" {
                 r.status = "new".into();
+            }
+            if r.record.rtype == "document" {
+                r.issues.push("Type not recognized; review it.".into());
+            }
+        }
+        self.save_staged(&b)?;
+        Ok(b)
+    }
+
+    /// Change the titles of staged records to sentence case; each change is named in the review.
+    pub fn staged_sentence_case(&mut self, batch_id: &str) -> Result<ImportBatch> {
+        let mut b = self.store.must::<ImportBatch>(batch_id)?;
+        if b.state != "staged" {
+            return Err(Error::user("This import was already committed or cancelled."));
+        }
+        for r in b.records.iter_mut() {
+            let before = r.record.title().to_string();
+            let after = crate::cleanup::sentence_case(&before, &self.protected_terms);
+            if after != before {
+                r.record.fields.insert("title".into(), after);
+                r.issues.push(format!("Title changed to sentence case; it was “{before}”. Check names and proper nouns."));
             }
         }
         self.save_staged(&b)?;
@@ -412,7 +480,14 @@ impl Library {
                     let base = if r.citekey.is_empty() { crate::citekey::generate(&r, &self.citekey_pattern) } else { r.citekey.clone() };
                     r.citekey = crate::citekey::unique(&base, &taken);
                     taken.insert(r.citekey.clone());
-                    let keys: Vec<String> = r.fields.keys().cloned().chain(["creators".to_string(), "issued".to_string()]).collect();
+                    // A missing author or date has nothing to check.
+                    let mut keys: Vec<String> = r.fields.keys().cloned().collect();
+                    if !r.creators.is_empty() {
+                        keys.push("creators".into());
+                    }
+                    if r.issued.is_some() {
+                        keys.push("issued".into());
+                    }
                     // Provenance recorded at staging (a lookup, a PDF guess, a pasted list) is kept;
                     // other values are attributed to the import.
                     for f in keys {

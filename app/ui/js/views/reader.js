@@ -5,6 +5,7 @@ import * as pdfjsLib from "../../vendor/pdfjs/pdf.min.js";
 import { call, readAttachment, readPicked } from "../api.js";
 import { h, clear, icon, iconBtn, btn, toast, modal, confirmDialog, promptDialog, select, field, showError, tabs, announce, runsHtml } from "../dom.js";
 import { S, registerView, go, refresh, manuscript } from "../app.js";
+import { repairText } from "../textclean.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
 
@@ -531,7 +532,7 @@ registerView("reader", {
       const prefix = at > 0 ? pageText.slice(Math.max(0, at - 40), at) : "";
       const suffix = at >= 0 ? pageText.slice(at + text.length, at + text.length + 40) : "";
       sel.removeAllRanges();
-      await saveNew({ kind: R.tool, rects, text, prefix, suffix, page_index: n - 1, meaning: scheme()[R.color] || (R.tool === "highlight" ? "quotation" : "") });
+      await saveNew({ kind: R.tool, rects, text: repairText(text), prefix, suffix, page_index: n - 1, meaning: scheme()[R.color] || (R.tool === "highlight" ? "quotation" : "") });
     }
 
     function startDraw(e, n) {
@@ -751,7 +752,8 @@ registerView("reader", {
       if (a.text && a.kind !== "freetext") {
         const qt = h("textarea", { rows: 3, value: a.text, "aria-label": "Quotation text" });
         qt.addEventListener("change", () => update({ text: qt.value }));
-        card.append(h("div.body", field("Quotation text", qt, a.text_origin === "ocr" ? "Recognized from the page image. Correct it against the page; the change is recorded and the original kept." : "Exactly as extracted. A change is recorded and the original kept."),
+        card.append(h("div.body", field("Quotation text", qt, a.text_origin === "ocr" ? "Recognized from the page image. Correct it against the page; the change is recorded and the original kept." : "As extracted, with words split at line ends joined. A change is recorded and the original kept."),
+          repairText(a.text) !== a.text ? btn("Join split words and accents", { small: true, title: "Shows as: " + repairText(a.text).slice(0, 300), onClick: () => update({ text: repairText(a.text) }) }) : null,
           a.text_edited && a.extracted_text ? h("details.small", h("summary", "Original extraction"), h("p.mono", a.extracted_text), btn("Restore original", { small: true, onClick: () => update({ text: a.extracted_text }) })) : null));
       }
       const meaningSel = select([["", "No type"], ...MEANINGS], a.meaning || "", { "aria-label": "Type of mark", on: { change: (e) => update({ meaning: e.target.value }) } });

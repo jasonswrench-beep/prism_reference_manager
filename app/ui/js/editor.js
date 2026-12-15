@@ -174,7 +174,9 @@ export async function sourceEditor(ref, { mode = "edit", projectId = "", title }
   const drawFields = () => {
     const t = chosen();
     typeHelp.textContent = t.help || "";
-    const list = ["title", ...(t.fields || []), "short_title", "doi", "url", "abstract", "language", "keywords", "note"];
+    const usual = ["title", ...(t.fields || []), "short_title", "doi", "url", "abstract", "language", "keywords", "note"];
+    // A value in a field this type does not use is shown too, so it can be read and cleared.
+    const list = [...usual.slice(0, 1 + (t.fields || []).length), ...Object.keys(r.fields).filter((f) => r.fields[f] && !usual.includes(f) && f !== "changes_over_time"), ...usual.slice(1 + (t.fields || []).length)];
     const seen = new Set();
     clear(fieldsBox);
     const grid = h("div.grid2");

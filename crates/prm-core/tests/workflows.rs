@@ -963,3 +963,97 @@ fn sources_copy_and_move_between_libraries() {
     b.undo().unwrap();
     assert!(b.store.get::<Reference>(&s3.id).unwrap().is_none(), "the copy is one undo step there");
 }
+
+/// A DOI registry answer: its own type names, a separate subtitle, JATS in the abstract, an
+/// online-first date before the issue's, and an article number in "page".
+#[test]
+fn a_doi_registry_record_reads_as_a_journal_article() {
+    let p = prm_core::formats::csljson::parse(r#"[{"type":"journal-article","title":"Grounded theory in software engineering","subtitle":["A critical review"],"container-title":"J","volume":"18","issue":"3","page":"e289","abstract":"<jats:title>Abstract</jats:title><jats:p>We review &amp; compare.</jats:p>","issued":{"date-parts":[[2020,8,12]]},"published-online":{"date-parts":[[2020,8,12]]},"published-print":{"date-parts":[[2021,7]]}}]"#);
+    let r = &p.records[0].record;
+    assert_eq!(r.rtype, "article-journal");
+    assert_eq!(r.title(), "Grounded theory in software engineering: A critical review");
+    assert_eq!(r.f("abstract"), "We review & compare.");
+    assert_eq!(r.year(), Some(2021));
+    assert_eq!((r.f("article_number"), r.f("page")), ("e289", ""));
+    // A subtitle that the title already holds is not added twice.
+    let p = prm_core::formats::csljson::parse(r#"[{"type":"book-chapter","title":"One: Two","subtitle":["Two"]}]"#);
+    assert_eq!((p.records[0].record.title(), p.records[0].record.rtype.as_str()), ("One: Two", "chapter"));
+}
+
+#[test]
+fn ris_groups_software_versions_and_years() {
+    let ris = "TY  - COMP\r\nAU  - R Core Team\r\nTI  - quantreg: Quantile regression\r\nET  - Version 5.97\r\nM3  - R package\r\nPY  - 2023\r\nER  - \r\n\r\nTY  - JOUR\r\nAU  - American Psychological Association\r\nAU  - Chen, Li\r\nTI  - A paper\r\nDA  - 2019/06/13/\r\nPY  - 2021\r\nER  - \r\n";
+    let p = prm_core::formats::parse("ris", ris, None);
+    let (a, b) = (&p.records[0].record, &p.records[1].record);
+    assert_eq!(a.creators[0].name.literal, "R Core Team");
+    assert_eq!((a.f("version"), a.f("edition"), a.f("medium")), ("5.97", "", "R package"));
+    assert_eq!(b.creators[0].name.literal, "American Psychological Association");
+    assert_eq!(b.creators[1].name.family, "Chen");
+    assert_eq!(b.issued, Some(PartialDate::year(2021)));
+    let out = prm_core::formats::ris::export(&[a]);
+    assert!(out.contains("ET  - 5.97") && out.contains("M3  - R package"), "{out}");
+}
+
+#[test]
+fn the_same_work_twice_in_one_file_is_flagged_and_an_edit_counts_as_review() {
+    let (mut lib, _root) = open("infile");
+    let ris = "TY  - JOUR\r\nAU  - Nowell, L.\r\nTI  - THEMATIC Analysis\r\nDO  - 10.1177/1609406917733847\r\nPY  - 2017\r\nER  - \r\n\r\nTY  - JOUR\r\nAU  - Nowell, L.\r\nTI  - Thematic analysis\r\nT2  - IJQM\r\nVL  - 16\r\nDO  - 10.1177/1609406917733847\r\nPY  - 2017\r\nER  - \r\n\r\nTY  - GEN\r\nTI  - Something else\r\nER  - \r\n";
+    let b = lib.stage_import("x.ris", ris, "", "", "", "", None).unwrap();
+    assert_eq!((b.records[0].status.as_str(), b.records[0].decision.as_str()), ("duplicate", "skip"), "the fuller record is kept");
+    assert!(b.records[0].match_reason.contains("record 2"), "{}", b.records[0].match_reason);
+    assert_eq!(b.records[1].decision, "accept");
+    assert!(b.records[2].issues.iter().any(|i| i.contains("Type not recognized")), "{:?}", b.records[2]);
+    let mut rec = b.records[2].record.clone();
+    rec.rtype = "book".into();
+    let b = lib.set_staged(&b.id, 2, None, Some(rec)).unwrap();
+    assert!(b.records[2].issues.is_empty(), "{:?}", b.records[2].issues);
+    lib.commit_import(&b.id).unwrap();
+    let all: Vec<Reference> = lib.store.all().unwrap();
+    assert_eq!(all.len(), 2);
+    let edited = all.iter().find(|r| r.title() == "Something else").unwrap();
+    assert!(edited.provenance.values().all(|p| p.review == "reviewed"));
+    let other = all.iter().find(|r| r.title() != "Something else").unwrap().id.clone();
+    assert_eq!(lib.confirm_all(&[other.clone(), edited.id.clone()]).unwrap(), 1);
+    assert!(lib.store.must::<Reference>(&other).unwrap().provenance.values().all(|p| p.review == "reviewed"));
+}
+
+#[test]
+fn works_by_the_same_authors_share_the_name_in_a_narrative_citation() {
+    let (mut lib, _root) = open("narrative");
+    let p = lib.create_project("P", "apa-7", Some("M")).unwrap();
+    let who = [("Graziotin", "D."), ("Fagerholm", "F."), ("Wang", "X.")];
+    let a = lib.add_reference(article("Unhappy developers", 2017, &who), Some(&p.id)).unwrap();
+    let b = lib.add_reference(article("On the unhappiness", 2017, &who), Some(&p.id)).unwrap();
+    let c = lib.add_reference(article("Other", 2020, &[("Chen", "L.")]), Some(&p.id)).unwrap();
+    let items = [&a, &c, &b].iter().map(|r| CiteItem { ref_id: r.id.clone(), ..Default::default() }).collect();
+    let out = lib.render(&CiteRequest { manuscript_id: p.active_manuscript.clone(), items, mode: OutputMode::Narrative, ..Default::default() }).unwrap();
+    assert_eq!(out.text, "Graziotin et al. (2017a, 2017b) and Chen (2020)");
+}
+
+#[test]
+fn an_unfinished_import_does_not_make_the_mirror_differ() {
+    let (mut lib, root) = open("mirror-batch");
+    lib.add_reference(article("One", 2020, &[("Chen", "L.")]), None).unwrap();
+    let b = lib.stage_import("x.ris", "TY  - JOUR\r\nTI  - Two\r\nER  - \r\n", "", "", "", "", None).unwrap();
+    lib.cancel_import(&b.id).unwrap();
+    lib.store.advance_mirror().unwrap();
+    let s = prm_core::mirror::reconstruct(&lib.store.mirror_dir(), &root.join("again")).unwrap();
+    let (n, differ) = prm_core::mirror::compare_stores(&lib.store, &s).unwrap();
+    assert!(n > 0 && differ.is_empty(), "{differ:?}");
+    lib.store.rebuild_mirror().unwrap();
+    assert!(lib.scan_mirror().unwrap().changes.is_empty());
+}
+
+#[test]
+fn the_health_report_names_a_year_before_the_issue() {
+    let (mut lib, _root) = open("year");
+    let mut a = article("Online first", 2021, &[("Ford", "T.")]);
+    a.fields.insert("issue".into(), "2".into());
+    let mut b = article("In the first issue", 2022, &[("Chen", "L.")]);
+    b.fields.insert("issue".into(), "1".into());
+    let a = lib.add_reference(a, None).unwrap();
+    lib.add_reference(b, None).unwrap();
+    let h = prm_core::health::run(&lib).unwrap();
+    let found: Vec<_> = h.items.iter().filter(|i| i.check == "Year earlier than the issue").collect();
+    assert!(found.len() == 1 && found[0].ref_id == a.id, "{found:?}");
+}

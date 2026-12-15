@@ -150,7 +150,7 @@ impl Name {
     }
 }
 
-fn is_suffix(s: &str) -> bool {
+pub fn is_suffix(s: &str) -> bool {
     matches!(s.trim().trim_end_matches(',').to_lowercase().as_str(), "jr" | "jr." | "sr" | "sr." | "ii" | "iii" | "iv" | "v")
 }
 

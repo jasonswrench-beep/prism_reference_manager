@@ -638,6 +638,25 @@ impl Store {
     /// Rebuild the whole mirror from the store. Files changed outside the program are kept
     /// under `mirror/_external` for review first.
     pub fn rebuild_mirror(&self) -> Result<()> {
+        self.rebuild_mirror_with(&|_, _| {})
+    }
+
+    /// `rebuild_mirror`, telling `progress` how many of the records are written.
+    pub fn rebuild_mirror_with(&self, progress: &dyn Fn(usize, usize)) -> Result<()> {
+        // One transaction for the list of files: a separate one for each file would wait for
+        // the disk thousands of times.
+        let own = !self.read_only && self.conn.is_autocommit();
+        if own {
+            self.conn.execute_batch("BEGIN")?;
+        }
+        let r = self.rebuild_mirror_inner(progress);
+        if own {
+            self.conn.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        }
+        r
+    }
+
+    fn rebuild_mirror_inner(&self, progress: &dyn Fn(usize, usize)) -> Result<()> {
         let dir = self.mirror_dir();
         if dir.exists() {
             for t in TABLES {
@@ -652,11 +671,29 @@ impl Store {
         if !self.read_only {
             self.conn.execute("DELETE FROM mirror_files", [])?;
         }
+        let mut all: Vec<(&str, String)> = Vec::new();
         for t in TABLES {
             let mut st = self.conn.prepare(&format!("SELECT id FROM {t}"))?;
-            let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
-            for id in ids {
-                self.mirror_entity(t, &id)?;
+            for id in st.query_map([], |r| r.get(0))? {
+                all.push((t, id?));
+            }
+        }
+        for (i, (t, id)) in all.iter().enumerate() {
+            if i % 25 == 0 {
+                progress(i, all.len());
+            }
+            // The folder was just emptied, and the mirror can always be rebuilt from the
+            // library, so each file is written without waiting for the disk.
+            if let Some((json, note)) = self.mirror_text(t, id)? {
+                let path = self.mirror_path(t, id);
+                for (p, text) in [(path.clone(), Some(json)), (path.with_extension("md"), note)] {
+                    let Some(text) = text else { continue };
+                    if let Some(d) = p.parent() {
+                        std::fs::create_dir_all(d)?;
+                    }
+                    std::fs::write(&p, text.as_bytes())?;
+                    self.mirror_record(&self.mirror_rel(&p), Some(text.as_bytes()))?;
+                }
             }
         }
         let seq: i64 = self.conn.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0))?;

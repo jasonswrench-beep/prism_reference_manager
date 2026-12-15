@@ -1,7 +1,7 @@
 // Notes and evidence: manuscript outline, typed knowledge items, editor with source links.
 
 import { call } from "../api.js";
-import { h, clear, icon, iconBtn, btn, toast, modal, confirmDialog, promptDialog, select, field, showError, fmtDate } from "../dom.js";
+import { h, clear, icon, iconBtn, btn, toast, modal, confirmDialog, promptDialog, select, field, showError, fmtDate, locatorText } from "../dom.js";
 import { S, registerView, go, manuscript } from "../app.js";
 import * as dialogs from "../dialogs.js";
 
@@ -130,7 +130,7 @@ registerView("notes", {
           h("header", icon(KIND_ICON[n.kind] || "notes", 18), KIND_LABEL[n.kind] || n.kind, ["ai", "agent"].includes(n.origin) ? h("span.badge.neutral", `${n.origin === "ai" ? "AI" : "Agent"}-created, not yet accepted`) : null, h("span.grow"), n.project_id ? null : h("span.small.muted", "Library-wide")),
           n.exact_text ? h("div.body", { style: { fontSize: "15px" } }, "“" + n.exact_text + "”", n.exact_text_edited ? h("div.small.status-review", "Edited after extraction") : null) : null,
           n.body ? h("div.body", n.body.slice(0, 400)) : null,
-          (src || n.anchor_state === "unresolved" || n.tags?.length) ? h("footer", src ? [icon("doc", 15), src, n.locator ? ` • ${n.locator_label === "paragraph" ? "para." : "p."} ${n.locator}` : ""] : null,
+          (src || n.anchor_state === "unresolved" || n.tags?.length) ? h("footer", src ? [icon("doc", 15), src, n.locator ? ` • ${locatorText(n.locator_label, n.locator)}` : ""] : null,
             n.anchor_state === "unresolved" && ["quotation", "paraphrase", "evidence"].includes(n.kind) ? h("span.status-review", icon("warn", 13), " source or locator unresolved") : null,
             ...(n.tags || []).map((t) => h("span.chip", icon("tag", 12), t))) : null);
         card.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/note", n.id); e.dataTransfer.setData("text/from", N.section || ""); });

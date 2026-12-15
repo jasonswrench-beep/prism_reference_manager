@@ -366,6 +366,22 @@ pub fn dispatch(app: &tauri::AppHandle, shared: &Shared, method: &str, a: Value,
             open_with_shell(&url);
             return ok(true);
         }
+        // Restoring a backup or opening a package writes a new library in another folder; it
+        // runs without the state lock, so the window stays usable, and reports its progress.
+        "backup.restore" | "package.import" if client.is_none() => {
+            let restore = method == "backup.restore";
+            let Some(file) = pick_file(app, "zip", if restore { "Choose a backup to restore" } else { "Choose a library package" }) else { return ok(json!({"cancelled": true})) };
+            let Some(target) = pick_folder(app, if restore { "Choose an empty folder for the restored library" } else { "Choose an empty folder for the library" }) else { return ok(json!({"cancelled": true})) };
+            let emit = progress_emitter(app);
+            return if restore {
+                let rep = prm_core::backup::restore_with(&file, &target, &|p, i, n| emit(p, i, n)).map_err(err)?;
+                ok(json!({"path": target.to_string_lossy(), "report": rep}))
+            } else {
+                emit("Reading the package", 0, 0);
+                let m = prm_core::backup::import_package(&file, &target).map_err(err)?;
+                ok(json!({"path": target.to_string_lossy(), "manifest": m}))
+            };
+        }
         // Bringing in files: inspection and lookups run without holding the state lock.
         "import.pick_pdfs" | "import.folder" if client.is_none() => {
             let pid = s(&a, "project_id");
@@ -830,6 +846,7 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             let ids: Option<Vec<String>> = a.get("ids").and_then(|v| serde_json::from_value(v.clone()).ok());
             ok(lib_mut(st)?.find_replace(ids.as_deref(), &s(a, "field"), &s(a, "find"), &s(a, "replace"), opt(a, "regex"), opt(a, "case_sensitive"), opt(a, "apply")).map_err(err)?)
         }
+        "refs.confirm_all" => ok(lib_mut(st)?.confirm_all(&arg::<Vec<String>>(a, "ids")?).map_err(err)?),
         "refs.set_labels" => ok(lib_mut(st)?.set_labels(&arg::<Vec<String>>(a, "ids")?, &s(a, "label"), opt(a, "on")).map_err(err)?),
         "refs.set_rating" => ok(lib_mut(st)?.set_rating(&arg::<Vec<String>>(a, "ids")?, opt(a, "rating")).map_err(err)?),
         "refs.confirm_values" => {
@@ -906,7 +923,8 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             let project = s(a, "project_id");
             let res = prm_core::search::run(&l.store.conn, &s(a, "query"), if project.is_empty() { None } else { Some(&project) }, None, opt::<usize>(a, "limit").max(50)).map_err(err)?;
             let labels = l.source_labels(&res.ref_ids).map_err(err)?;
-            ok(json!({"results": res, "labels": labels, "pending_index": prm_core::search::pending_index_count(&l.store.conn).map_err(err)?}))
+            let titles: serde_json::Map<String, Value> = res.ref_ids.iter().filter_map(|id| l.store.get::<Reference>(id).ok().flatten()).map(|r| (r.id.clone(), json!(r.title()))).collect();
+            ok(json!({"results": res, "labels": labels, "titles": titles, "pending_index": prm_core::search::pending_index_count(&l.store.conn).map_err(err)?}))
         }
         "search.check" => ok(prm_core::search::parse(&s(a, "query")).map(|q| format!("{q:?}")).map_err(err)?),
         "palette.search" => ok(prm_core::search::palette(&lib_mut(st)?.store.conn, &s(a, "query")).map_err(err)?),
@@ -1291,6 +1309,7 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             }
             ok(last)
         }
+        "import.sentence_case" => ok(lib_mut(st)?.staged_sentence_case(&s(a, "id")).map_err(err)?),
         "import.commit" => {
             let l = lib_mut(st)?;
             let id = s(a, "id");
@@ -1396,6 +1415,8 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             for sr in b.records.iter_mut() {
                 if let Some(src) = refs.get(sr.index) {
                     sr.record.provenance = src.provenance.clone();
+                    // Types without a name in the exchange format keep the looked-up type.
+                    sr.record.rtype = src.rtype.clone();
                     prm_core::provenance::fill(&mut sr.record, "lookup:other", None, &prm_core::util::now());
                 }
             }
@@ -1546,19 +1567,18 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
             l.store.advance_mirror().map_err(err)?;
             let tmp = std::env::temp_dir().join(format!("prm-mirror-check-{}", prm_core::util::new_id()));
             let res = prm_core::mirror::reconstruct(&l.store.mirror_dir(), &tmp).and_then(|s| {
-                let (a, b) = (l.store.canonical_dump()?, s.canonical_dump()?);
-                let mut differ = vec![];
-                for (t, rows) in &a {
-                    let other = b.get(t).cloned().unwrap_or_default();
-                    if rows != &other {
-                        differ.push(json!({"table": t, "library": rows.len(), "mirror": other.len()}));
-                    }
-                }
-                let records: usize = a.values().map(|v| v.len()).sum();
+                let (records, d) = prm_core::mirror::compare_stores(&l.store, &s)?;
+                let differ: Vec<Value> = d.into_iter().map(|(t, a, b, n)| json!({"table": t, "library": a, "mirror": b, "records": n})).collect();
                 Ok(json!({"ok": differ.is_empty(), "records": records, "differ": differ}))
             });
             let _ = std::fs::remove_dir_all(&tmp);
             ok(res.map_err(err)?)
+        }
+        "mirror.rebuild" => {
+            let l = lib_mut(st)?;
+            let emit = progress_emitter(app);
+            l.store.rebuild_mirror_with(&|i, n| emit("Writing the text copy of the library", i, n)).map_err(err)?;
+            ok(true)
         }
         "diagnostics.preview" => ok(diagnostics(st, opt(a, "expanded"))),
         "diagnostics.save" => {
@@ -1637,14 +1657,27 @@ fn route(app: &tauri::AppHandle, st: &mut crate::AppState, method: &str, a: &Val
     }
 }
 
+/// A path with every folder name left out, as "C:\\…\\" and the kind of place only: folder
+/// names can name a person, a study or an employer wherever the library is.
+fn redact_path(p: &str) -> String {
+    let t = p.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    let network = t.starts_with("\\\\") && !t.starts_with("\\\\?\\");
+    let t = t.trim_start_matches("\\\\?\\");
+    let parts = t.split(['\\', '/']).filter(|x| !x.is_empty()).count();
+    let drive = if network { "(network)".to_string() } else if t.as_bytes().get(1) == Some(&b':') { t[..2].to_string() } else { "/".into() };
+    format!("{drive} <path hidden, {parts} levels>")
+}
+
 fn diagnostics(st: &crate::AppState, expanded: bool) -> Value {
     // Redacted by default: no library content, titles, notes, tokens or full paths.
     let redact = |p: &str| -> String {
         if expanded {
             p.to_string()
         } else {
-            let user = std::env::var("USERNAME").unwrap_or_default();
-            if user.is_empty() { p.to_string() } else { p.replace(&user, "<user>") }
+            redact_path(p)
         }
     };
     let lib = st.lib.as_ref().and_then(|l| l.info().ok());

@@ -236,6 +236,32 @@ export async function importFile(serviceDefault = "file") {
   if (r) importReview(r);
 }
 
+/** Progress of one long step that cannot be stopped part-way (restoring, opening a package). */
+async function withProgress(run) {
+  const bar = h("div.small", "Choose the file and the folder…");
+  const back = h("div.toasts", { role: "status" }, h("div.toast", bar));
+  document.body.append(back);
+  const off = await on("import-progress", (p) => { bar.textContent = p.total ? `${p.phase}: ${Math.min(p.done + 1, p.total)} of ${p.total}` : p.phase + "…"; });
+  try { return await run(); } finally { if (typeof off === "function") off(); back.remove(); }
+}
+
+/** Make a library from a complete package exported here or by someone else. */
+export async function openPackage() {
+  await modal("Open a library package", h("div", h("p", "First choose the package (a .zip made with Export complete package), then an empty folder. A new library is made there; your current library is not changed. When it finishes you can open the new one.")),
+    { size: "narrow", buttons: [{ label: "Cancel" }, { label: "Choose package…", kind: "primary", run: async () => {
+      let r;
+      try { r = await withProgress(() => call("package.import")); } catch (e) { showError(e); return false; }
+      if (!r || r.cancelled) return false;
+      const left = r.manifest?.skipped?.length ? ` ${r.manifest.skipped.length} unsafe or unreadable file records were left out.` : "";
+      if (await confirmDialog("Library ready", `The package is now a library in ${r.path}.${left} Open it now?`, { ok: "Open the library" })) {
+        await call("library.open", { path: r.path });
+        await refresh();
+        go("projects");
+      }
+      return true;
+    } }] }).done;
+}
+
 // Progress for reading files and looking up identifiers, shown while an import runs.
 async function withImportProgress(run) {
   const { startJob } = await import("./jobs.js");
@@ -343,6 +369,7 @@ export async function importReview(batch) {
       Object.keys(b.unmapped_fields || {}).length ? h("details", h("summary", `${Object.keys(b.unmapped_fields).length} fields without a direct mapping are kept in each record's overflow area`), h("ul", Object.entries(b.unmapped_fields).map(([k, v]) => h("li.mono", `${k} (${v})`)))) : null,
       h("div.btn-row", { style: { margin: "8px 0" } }, h("span.muted", "Set all:"),
         btn("Add all new", { small: true, onClick: async () => { b = await call("import.set_all", { id: b.id, decision: "accept", status: "new" }) || b; draw(); } }),
+        btn("Titles to sentence case", { small: true, title: "For APA reference lists. Names and proper nouns may need their capitals back; each changed title is marked below.", onClick: async () => { b = await call("import.sentence_case", { id: b.id }); draw(); } }),
         btn("Skip all duplicates", { small: true, onClick: async () => { b = await call("import.set_all", { id: b.id, decision: "skip", status: "duplicate" }) || b; draw(); } }),
         btn("Merge all duplicates", { small: true, onClick: async () => { b = await call("import.set_all", { id: b.id, decision: "merge", status: "duplicate" }) || b; draw(); } })),
       h("div", { style: { maxHeight: "48vh", overflow: "auto" } }, h("table.table", h("thead", h("tr", h("th", "Record"), h("th", "Status"), h("th", "Decision"), h("th", ""))),
@@ -352,7 +379,7 @@ export async function importReview(batch) {
           return h("tr",
             h("td", h("div", h("strong", r.record.fields.title || "(no title)")),
               h("div.small.muted", [(r.record.creators || []).slice(0, 3).map((c) => c.name.family || c.name.literal).join(", "), r.record.issued?.year, r.record.fields.container_title].filter(Boolean).join(" • ")),
-              r.match_reason ? h("div.small", "Match: " + r.match_reason) : null,
+              r.match_reason ? h("div.small", (r.match_ref_id ? "Match: " : "Duplicate: ") + r.match_reason) : null,
               ...(r.issues || []).map((i) => h("div.small.status-review", icon("warn", 13), " " + i)),
               h("details.support", h("summary", "Original text"), h("pre", r.raw.slice(0, 2000)))),
             h("td", h("span.badge." + kind, label)),
@@ -462,7 +489,7 @@ export async function verifyBackup() {
 export async function restoreBackup() {
   await modal("Restore a backup", h("div", h("p", "First choose the backup, then an empty folder. The backup is verified before anything is written; your current library is never overwritten. When it finishes you can open the restored library.")),
     { size: "narrow", buttons: [{ label: "Cancel" }, { label: "Choose backup…", kind: "primary", run: async () => {
-      const r = await call("backup.restore");
+      const r = await withProgress(() => call("backup.restore"));
       if (!r || r.cancelled) return false;
       if (await confirmDialog("Restore complete", `The library was restored to ${r.path}. Open it now?`, { ok: "Open restored library" })) {
         await call("library.open", { path: r.path });
@@ -794,7 +821,8 @@ export async function textMirror() {
         try {
           const r = await call("mirror.verify");
           clear(verifyOut, r.ok ? h("div.notice", icon("checkCircle"), `Complete: a library rebuilt from the mirror alone has the same ${r.records} records as this one.`)
-            : h("div.notice.warn", icon("warn"), "The mirror differs from the library in: ", r.differ.map((d) => `${d.table} (${d.library} in the library, ${d.mirror} in the mirror)`).join("; "), ". Review the changes below, or rebuild the mirror from the library."));
+            : h("div.notice.warn", icon("warn"), h("div", "The mirror differs from the library in: ", r.differ.map((d) => `${d.table.replace(/_/g, " ")} (${d.records} different; ${d.library} in the library, ${d.mirror} in the mirror)`).join("; "), ". Review the changes below first; then rebuild the mirror from the library.",
+              h("div.btn-row", { style: { marginTop: "8px" } }, btn("Rebuild the mirror from the library", { small: true, onClick: async () => { try { clear(verifyOut, h("p.small.muted", "Writing the mirror again…")); await call("mirror.rebuild"); toast("The mirror was rebuilt from the library. Files changed outside the program were kept for review.", "success"); await draw(); } catch (e) { showError(e, verifyOut); } } }))))); 
         } catch (e) { clear(verifyOut); showError(e, verifyOut); }
       } })), verifyOut,
       h("h3", scan.changes.length ? `${scan.changes.length} change${scan.changes.length === 1 ? "" : "s"} made outside the program` : "No changes made outside the program"),
